@@ -2,7 +2,7 @@ __id__ = "my_wave"
 __name__ = "Моя волна · My Wave"
 __description__ = "Бесконечная персональная волна во встроенном плеере Telegram — как «Моя волна» в Яндекс Музыке.\n\n• Треки из выбранных вами каналов и из Избранного\n• Учится на прослушиваниях: дослушали — плюс, пропустили в начале — минус\n• Настроения: грустное, бодрое, спокойное, мрачное\n• Характер волны открывается, когда она узнает ваш вкус\n• Похожие исполнители из Deezer, по желанию из Last.fm\n• Скробблинг в Last.fm (включается в настройках)\n\nЗапуск: три точки на экране чатов или боковое меню → «Моя волна», либо меню ⋮ плеера. Каналы добавляются в настройках плагина или через ⋮ в самом канале. Интерфейс подстраивается под язык приложения или системы (русский или английский).\n\n———\n\nAn endless personal wave in Telegram's built-in player, inspired by My Vibe in Yandex Music.\n\n• Tracks from channels you choose and from Saved Messages\n• Learns from your listening: a track played to the end is a plus, a track skipped early is a minus\n• Moods: sad, energetic, calm, dark\n• Wave characters unlock once the wave learns your taste\n• Similar artists from Deezer, or from Last.fm if you want\n• Last.fm scrobbling (turn it on in the settings)\n\nTo start: the three dots on the chats screen or the side menu → “My Wave”, or the player's ⋮ menu. Add channels in the plugin settings or via ⋮ inside the channel. The interface follows the app or system language (Russian or English)."
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.6.12"
+__version__ = "1.6.13"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -55,6 +55,8 @@ HISTORY_KEEP = 40
 REPEAT_GAP = 8
 UA = {"User-Agent": "MyWave-exteraGram-plugin/1.1"}
 M3_CLASS = "com.exteragram.messenger.player.MusicPlayerSheet"
+TABS_CLASS = "org.telegram.ui.MainTabsActivity"
+TAB_VIEW_CLASS = "org.telegram.ui.Components.glass.GlassTabView"
 MD3_URL = "https://t.me/exteraSettings?s=md3Styles"
 ITEM_OPTIONS = "org.telegram.ui.Components.ItemOptions"
 CHARACTERS = ["Обычный", "Любимое", "Незнакомое", "Популярное"]
@@ -440,6 +442,9 @@ EN = {
     "С кнопкой «Не нравится». Те же действия есть в меню ⋮ плеера":
         "With a “Dislike” button. The same actions are in the player's ⋮ menu",
     "Серия на панели волны": "Streak on the wave panel",
+    "Вкладка «Волна» внизу": "“Wave” tab at the bottom",
+    "Кнопка в нижней панели приложения открывает панель волны": "A button in the app's bottom bar opens the wave panel",
+    "Вкладка внизу": "Bottom tab",
     "Счётчик прослушанных подряд внизу панели и в плеере":
         "A counter of tracks played in a row at the bottom of the panel and in the player",
     "Каналы-источники": "Source channels",
@@ -2445,6 +2450,16 @@ class _AlertClickHook(MethodHook):
                 param.setResult(None)
         except Exception:
             wlog_exc("alert click")
+class _TabsHook(MethodHook):
+    """MainTabsActivity.createView: adds the «Волна» tab to the app's bottom bar once the bar exists."""
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+    def after_hooked_method(self, param):
+        try:
+            self.plugin._tab_attach(param.thisObject)
+        except Exception:
+            wlog_exc("tab hook")
 class _M3MenuHook(MethodHook):
     def __init__(self, plugin):
         super().__init__()
@@ -3248,6 +3263,12 @@ class MyWavePlugin(BasePlugin):
         b.show()
     def on_plugin_unload(self):
         try:
+            tabs = list(getattr(self, "_tabs", []))
+            if tabs:
+                ui(self._tab_detach_all)
+        except Exception:
+            wlog_exc("tab unload")
+        try:
             self.active = False
             bar = getattr(self, "_bar", None)
             if bar is not None:
@@ -3345,7 +3366,82 @@ class MyWavePlugin(BasePlugin):
             st["AudioPlayerAlert"] = tl("класс не найден")
         st["M3-плеер"] = self._install_m3_hook()
         st["Серия в плеере"] = self._install_player_bar()
+        st["Вкладка внизу"] = self._install_tab_hook()
         wlog("хуки: " + ", ".join("%s=%s" % kv for kv in st.items()))
+    # ---- the «Волна» tab in the app's bottom bar (Telegram 12 main tabs)
+    def _install_tab_hook(self):
+        self._tabs = []
+        cls = java_class(TABS_CLASS)
+        if cls is None:
+            return tl("класс не найден")
+        try:
+            m = cls.getDeclaredMethod("createView", java_class("android.content.Context"))
+            m.setAccessible(True)
+            self.hook_method(m, _TabsHook(self))
+        except Exception as e:
+            return tl("нет (%s)") % e
+        ui(self._tab_attach_current, 600)
+        return "ok"
+    def _tab_attach_current(self):
+        """The bar may already be on screen when the plugin loads or the switch is turned on."""
+        try:
+            frag = get_last_fragment()
+            cls = java_class(TABS_CLASS)
+            if frag is not None and cls is not None and cls.isInstance(frag):
+                self._tab_attach(frag)
+        except Exception:
+            wlog_exc("tab attach current")
+    def _tab_attach(self, act):
+        if not self.get_setting("main_tab", True):
+            return
+        from hook_utils import get_private_field
+        from java import jclass, dynamic_proxy
+        bar = get_private_field(act, "tabsView")
+        tabs = get_private_field(act, "tabs")
+        if bar is None:
+            return
+        self._tabs = [(b, t) for b, t in getattr(self, "_tabs", []) if t.getParent() is not None]
+        if any(b.equals(bar) for b, _ in self._tabs):
+            return
+        tab_cls = jclass(TAB_VIEW_CLASS)
+        music = jclass(TAB_VIEW_CLASS + "$TabAnimation").MUSIC
+        label_res = jclass("org.telegram.messenger.R$string").MainTabsChats
+        ctx = bar.getContext()
+        tab = tab_cls.createMainTab(ctx, act.getResourceProvider(), music, label_res)
+        tab.setText(tl("Волна"))
+        plugin = self
+        class _Click(dynamic_proxy(java_class("android.view.View$OnClickListener"))):
+            def onClick(self, v):
+                ui(plugin.ui_wave_panel)
+        tab.setOnClickListener(_Click())
+        index = int(bar.getChildCount())
+        try:
+            if tabs is not None and len(tabs) > 0:
+                index = int(bar.indexOfChild(tabs[0])) + 1
+        except Exception:
+            pass
+        bar.addView(tab, index)
+        try:
+            bar.addTabToIgnoreClick(tab)
+        except Exception:
+            pass
+        try:
+            bar.setViewVisible(tab, True, False)
+        except Exception:
+            pass
+        self._tabs.append((bar, tab))
+    def _tab_detach_all(self):
+        for bar, tab in list(getattr(self, "_tabs", [])):
+            try:
+                bar.removeView(tab)
+            except Exception:
+                wlog_exc("tab detach")
+        self._tabs = []
+    def _main_tab_changed(self, on):
+        if on:
+            ui(self._tab_attach_current, 100)
+        else:
+            ui(self._tab_detach_all)
     def _install_m3_hook(self):
         if java_class(M3_CLASS) is None or java_class(ITEM_OPTIONS) is None:
             return tl("класс не найден — кнопки через боковое меню и плашку")
@@ -4889,6 +4985,8 @@ class MyWavePlugin(BasePlugin):
                    subtext=tl("Нужны подбору похожих треков. Уходят только имя исполнителя и название")),
             Switch(key="track_bulletin", text=tl("Плашка при смене трека"), default=self._bulletin_default() if hasattr(self, "hook_status") else True,
                    subtext=tl("С кнопкой «Не нравится». Те же действия есть в меню ⋮ плеера")),
+            Switch(key="main_tab", text=tl("Вкладка «Волна» внизу"), default=True, icon="msg_filled_data_music",
+                   subtext=tl("Кнопка в нижней панели приложения открывает панель волны"), on_change=self._main_tab_changed),
             Switch(key="show_streak", text=tl("Серия на панели волны"), default=True,
                    subtext=tl("Счётчик прослушанных подряд внизу панели и в плеере")),
             Divider(),
