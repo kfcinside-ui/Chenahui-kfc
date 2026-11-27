@@ -187,7 +187,10 @@ class PlayerSkinsPlugin(BasePlugin):
                                 on_change=self._changed))
         if style in (STYLE_SPOTIFY, STYLE_SOUNDCLOUD):
             items.append(Switch(key="vibe_" + name, text=T("vibe_opt"), subtext=T("vibe_opt_sub"), default=False,
-                                on_change=self._changed))
+                                on_change=(self._spotify_vibe_changed if style == STYLE_SPOTIFY else self._changed)))
+            if style == STYLE_SPOTIFY and bool(self.get_setting("vibe_spotify", False)):
+                items.append(Selector(key="vibe_form_spotify", text=T("vibe_form"), default=0,
+                                      items=[T("vibe_form_pill"), T("vibe_form_card")], on_change=self._changed))
         pl_cnt = len(self.playlists.data) if hasattr(self, "playlists") and isinstance(self.playlists.data, list) else 0
         items.append(Text(text=T("pl_cfg") % pl_cnt, icon="msg_add", subtext=T("pl_cfg_sub"),
                           create_sub_fragment=self._playlists_page))
@@ -234,6 +237,10 @@ class PlayerSkinsPlugin(BasePlugin):
     @_t("PlayerSkinsPlugin._spotify_timer_changed")
     def _spotify_timer_changed(self, value):
         self._rebuild_on("timer_spotify", value)
+
+    @_t("PlayerSkinsPlugin._spotify_vibe_changed")
+    def _spotify_vibe_changed(self, value):
+        self._rebuild_on("vibe_spotify", value)
 
     @_t("PlayerSkinsPlugin._rebuild_on")
     def _rebuild_on(self, key, value):
