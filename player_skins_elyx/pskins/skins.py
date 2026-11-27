@@ -180,7 +180,7 @@ class SpotifySkin(Skin):
         elif self.vibe_form == "pill":
             left = cl + P(31) + P(20) + P(10)
             right = (cl + W - P(133.5) if self.timer_slot == "row" else cl + W - P(83.3)) - P(20) - P(10)
-            pw = max(P(96), min(P(156), right - left))
+            pw = max(P(96), right - left)  # the whole free stretch of the row, so the streak fits comfortably
             g["vibe"] = (left + (right - left - pw) / 2.0, row - P(16), pw, P(32))
         size = max(0, min(W - P(48), bottom - top))
         g["cover"] = (mid - size / 2.0, top + (bottom - top - size) / 2.0, size, P(7.5))

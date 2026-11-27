@@ -1037,8 +1037,8 @@ class Ctrl:
             g["vibe_size"] = (int(g["vibe"][2]), int(g["vibe"][3]))
             if self.streak is not None:
                 vx, vy, vw, vh = (int(v) for v in g["vibe"][:4])
-                if self.streak.compact:
-                    vw = max(vw, P(170))
+                if self.streak.compact and self.skin.key == "soundcloud":
+                    vw = max(vw, P(170))  # the SoundCloud label is only as wide as its own text
                 sb = self.streak.box
                 if int(sb.getLeft()) != vx or int(sb.getTop()) != vy or int(sb.getWidth()) != vw or int(sb.getHeight()) != vh:
                     place(sb, vx, vy, vw, vh)
