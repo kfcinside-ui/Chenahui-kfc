@@ -61,6 +61,7 @@ class PlayerSkinsPlugin(BasePlugin):
         _dbg_set_debug(self.get_setting("debug", False))
         self.fonts = Fonts(os.path.join(base, "fonts"))
         self.fonts.on_ready = self._fonts_ready
+        self._register_font_import()
         self.likes = Store(os.path.join(base, "likes.json"), {})
         self.playlists = Store(os.path.join(base, "playlists.json"), [])
         self.saved = Store(os.path.join(base, "saved.json"), {})
@@ -167,6 +168,15 @@ class PlayerSkinsPlugin(BasePlugin):
                                   items=[T("theme_dark"), T("theme_light"), T("theme_tg")], on_change=self._changed))
         items.append(Switch(key="fonts_" + name, text=T("font_one"), subtext=T("font_one_sub") % FONT_NAMES[name],
                             default=self.per_style("fonts"), on_change=self._changed))
+        try:
+            mine = self.fonts.custom_files(name)
+        except Exception:
+            mine = []
+        if mine:
+            items.append(Text(text=T("cfont"), icon="msg_edit", subtext=T("cfont_some") % (mine[0][3], len(mine)),
+                              on_click=lambda v, n=name: ui(lambda: self.ask_clear_fonts(n))))
+        else:
+            items.append(Text(text=T("cfont"), icon="msg_edit", subtext=T("cfont_none") % T("cfont_menu")))
         if style == STYLE_YANDEX:
             items.append(Switch(key="photos", text=T("photos"), subtext=T("photos_sub"), default=True,
                                 on_change=self._changed))
@@ -237,6 +247,117 @@ class PlayerSkinsPlugin(BasePlugin):
     @_t("PlayerSkinsPlugin._spotify_timer_changed")
     def _spotify_timer_changed(self, value):
         self._rebuild_on("timer_spotify", value)
+
+    # ---- the user's own fonts, taken from a .ttf/.otf file in any chat
+    @_t("PlayerSkinsPlugin._register_font_import")
+    def _register_font_import(self):
+        """Tapping a .ttf/.otf file in a chat offers it as a player font (FilesController); the long-press menu
+        of a message has the same item as a fallback for app versions without FilesController."""
+        self.font_files_ok = False
+        try:
+            from file_utils import FilesController
+            for ext in ("ttf", "otf"):
+                FilesController.register(FilesController.FileInfo(ext=ext, on_click=self._font_file_tapped))
+            self.font_files_ok = True
+        except Exception:
+            _dexc("font import: FilesController")
+        try:
+            from base_plugin import MenuItemData, MenuItemType
+            self.add_menu_item(MenuItemData(menu_type=MenuItemType.MESSAGE_CONTEXT_MENU, text=T("cfont_menu"),
+                                            icon="msg_edit", on_click=self._font_menu_clicked))
+        except Exception:
+            log_exc("font import: menu")
+
+    def _font_file_tapped(self, args):
+        try:
+            f = getattr(args, "file", None)
+            name = str(getattr(args, "file_name", None) or (f.getName() if f is not None else ""))
+            ui(lambda: self.offer_font(str(f.getAbsolutePath()) if f is not None else None, name))
+        except Exception:
+            log_exc("font tap")
+        return True
+
+    def _font_menu_clicked(self, context):
+        try:
+            mo = context.get("message") if hasattr(context, "get") else None
+            if mo is None:
+                return
+            from org.telegram.messenger import FileLoader
+            name = str(mo.getDocumentName() or "")
+            path = None
+            try:
+                f = FileLoader.getInstance(UserConfig.selectedAccount).getPathToMessage(mo.messageOwner)
+                if f is not None and bool(f.exists()):
+                    path = str(f.getAbsolutePath())
+            except Exception:
+                _dexc("font menu path")
+            if path is None and name.lower().endswith(FONT_EXTS):
+                toast(T("cfont_nofile"))
+                return
+            ui(lambda: self.offer_font(path, name))
+        except Exception:
+            log_exc("font menu")
+
+    @_t("PlayerSkinsPlugin.offer_font")
+    def offer_font(self, path, name):
+        if not path or not os.path.exists(path):
+            toast(T("cfont_nofile"))
+            return
+        if font_info(path) is None:
+            toast(T("cfont_bad"))
+            return
+        from ui.alert import AlertDialogBuilder
+        from client_utils import get_last_fragment
+        frag = get_last_fragment()
+        act = frag.getParentActivity() if frag is not None else None
+        if act is None:
+            return
+        keys = ["spotify", "yandex", "soundcloud"]
+        titles = ["Spotify", T("style_y"), "SoundCloud"]
+
+        def chosen(b, which):
+            b.dismiss()
+            skin = keys[which]
+            try:
+                got = self.fonts.add_custom(skin, path, name)
+            except Exception:
+                got = None
+                log_exc("font add")
+            if got is None:
+                toast(T("cfont_bad"))
+                return
+            toast(T("cfont_added") % (got[1], got[0], titles[which]))
+            self._fonts_ready()
+        b = AlertDialogBuilder(act)
+        b.set_title(T("cfont_pick"))
+        b.set_items(titles, chosen)
+        b.set_negative_button(T("cancel"), lambda bb, w: bb.dismiss())
+        b.show()
+
+    @_t("PlayerSkinsPlugin.ask_clear_fonts")
+    def ask_clear_fonts(self, skin):
+        from ui.alert import AlertDialogBuilder
+        from client_utils import get_last_fragment
+        frag = get_last_fragment()
+        act = frag.getParentActivity() if frag is not None else None
+        if act is None:
+            return
+        title = {"spotify": "Spotify", "yandex": T("style_y"), "soundcloud": "SoundCloud"}.get(skin, skin)
+
+        def yes(b, w):
+            b.dismiss()
+            self.fonts.clear_custom(skin)
+            toast(T("cfont_cleared"))
+            self._fonts_ready()
+            try:
+                self.set_setting("fonts_" + skin, bool(self.get_setting("fonts_" + skin, True)), reload_settings=True)
+            except Exception:
+                _dexc("clear fonts reload")
+        b = AlertDialogBuilder(act)
+        b.set_title(T("cfont_clear") % title)
+        b.set_positive_button(T("cfont_remove"), yes)
+        b.set_negative_button(T("cancel"), lambda bb, w: bb.dismiss())
+        b.show()
 
     @_t("PlayerSkinsPlugin._spotify_vibe_changed")
     def _spotify_vibe_changed(self, value):

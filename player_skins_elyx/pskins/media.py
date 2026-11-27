@@ -58,6 +58,59 @@ class Store:
 
 
 
+FONT_EXTS = (".ttf", ".otf")
+
+
+def font_info(path):
+    """(weight, is_variable, family) read from the font file's own tables (OS/2 usWeightClass, fvar, name);
+    None if this is not a font Android can load. Collections (.ttc) are not supported."""
+    import struct
+    try:
+        with open(path, "rb") as f:
+            data = f.read(1 << 20)
+    except Exception:
+        return None
+    if len(data) < 12 or data[:4] not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
+        return None
+    try:
+        n = struct.unpack(">H", data[4:6])[0]
+        tables = {}
+        for i in range(n):
+            o = 12 + 16 * i
+            tag = data[o:o + 4]
+            off, ln = struct.unpack(">II", data[o + 8:o + 16])
+            tables[tag] = (off, ln)
+        weight = 400
+        if b"OS/2" in tables:
+            off = tables[b"OS/2"][0]
+            if off + 6 <= len(data):
+                weight = int(struct.unpack(">H", data[off + 4:off + 6])[0]) or 400
+        family = ""
+        if b"name" in tables:
+            off = tables[b"name"][0]
+            if off + 6 <= len(data):
+                count, sto = struct.unpack(">HH", data[off + 2:off + 6])
+                best = {}
+                for i in range(count):
+                    r = off + 6 + 12 * i
+                    if r + 12 > len(data):
+                        break
+                    pid, eid, lid, nid, ln, so = struct.unpack(">HHHHHH", data[r:r + 12])
+                    if nid not in (1, 4, 16):
+                        continue
+                    raw = data[off + sto + so:off + sto + so + ln]
+                    try:
+                        txt = raw.decode("utf-16-be") if pid in (0, 3) else raw.decode("latin-1")
+                    except Exception:
+                        continue
+                    best.setdefault(nid, txt)
+                family = best.get(4) or best.get(16) or best.get(1) or ""
+        return max(1, min(1000, weight)), (b"fvar" in tables), family.strip()
+    except Exception:
+        return None
+
+
+
 def bundled_font(name, copy_to):
     """Path of a font shipped in the archive's assets/fonts. If the runtime gives no real file path,
     the bytes are copied once next to the downloaded fonts. None when the archive has no such font."""
@@ -103,6 +156,7 @@ class Fonts:
     def __init__(self, directory):
         self.dir = directory
         self.cache = {}
+        self.custom = {}
         self.loading = set()
         self.on_ready = None
 
@@ -115,6 +169,79 @@ class Fonts:
             return local
         return bundled_font(name, local) or local
 
+    # ---- the user's own font files (the original apps' fonts are not free, so they can not ship here)
+    def custom_dir(self, skin):
+        return os.path.join(self.dir, "custom", skin)
+
+    @_t("Fonts.custom_files")
+    def custom_files(self, skin):
+        """[(weight, variable, path, family)] the user added for a skin, read once and kept until changed."""
+        got = self.custom.get(skin)
+        if got is not None:
+            return got
+        out = []
+        d = self.custom_dir(skin)
+        try:
+            for name in sorted(os.listdir(d)):
+                if name.lower().endswith(FONT_EXTS):
+                    path = os.path.join(d, name)
+                    info = font_info(path)
+                    if info is not None:
+                        out.append((info[0], info[1], path, info[2] or name))
+        except Exception:
+            pass
+        self.custom[skin] = out
+        return out
+
+    @_t("Fonts.add_custom")
+    def add_custom(self, skin, src_path, name=None):
+        """Copies a font file in for a skin. Returns (weight, family) or None if it is not a usable font."""
+        info = font_info(src_path)
+        if info is None:
+            return None
+        d = self.custom_dir(skin)
+        os.makedirs(d, exist_ok=True)
+        base = os.path.basename(name or src_path)
+        if not base.lower().endswith(FONT_EXTS):
+            base += ".ttf"
+        dst = os.path.join(d, base)
+        tmp = dst + ".tmp"
+        with open(src_path, "rb") as fi, open(tmp, "wb") as fo:
+            fo.write(fi.read())
+        os.replace(tmp, dst)
+        self.forget(skin)
+        return info[0], info[2] or base
+
+    @_t("Fonts.clear_custom")
+    def clear_custom(self, skin):
+        d = self.custom_dir(skin)
+        try:
+            for name in os.listdir(d):
+                os.remove(os.path.join(d, name))
+        except Exception:
+            pass
+        self.forget(skin)
+
+    def forget(self, skin):
+        self.custom.pop(skin, None)
+        for key in [k for k in self.cache if k[0] == skin]:
+            self.cache.pop(key, None)
+
+    def _custom_typeface(self, skin, weight):
+        files = self.custom_files(skin)
+        if not files:
+            return None
+        upright = [f for f in files if not re.search(r"italic|oblique|курсив", f[3], re.I)]
+        files = upright or files
+        var = [f for f in files if f[1]]
+        if var:
+            builder = A.Typeface.Builder(var[0][2])
+            builder.setFontVariationSettings("'wght' %d" % weight)
+            return builder.build()
+        # static files: the nearest weight; on a tie the heavier one, so bold text never looks thin
+        pick = min(files, key=lambda f: (abs(f[0] - weight), -f[0]))
+        return A.Typeface.Builder(pick[2]).build()
+
     @_t("Fonts.get")
     def get(self, skin, weight, enabled=True):
         """Typeface of the skin font, or the system one while the font is not downloaded yet."""
@@ -123,6 +250,14 @@ class Fonts:
         if tf is not None:
             return tf
         if enabled and skin in FONT_FILES:
+            try:
+                tf = self._custom_typeface(skin, weight)
+            except Exception:
+                tf = None
+                log_exc("custom typeface")
+            if tf is not None:
+                self.cache[key] = tf
+                return tf
             path = self.path(skin)
             if os.path.exists(path):
                 try:
@@ -296,6 +431,8 @@ def sc_wave_bitmap(vals, up, down):
 
 
 __all__ = [
+    'FONT_EXTS',
+    'font_info',
     'bundled_font',
     'Store',
     'Fonts',
