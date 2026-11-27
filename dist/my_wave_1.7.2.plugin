@@ -2,7 +2,7 @@ __id__ = "my_wave"
 __name__ = "Моя волна · My Wave"
 __description__ = "Бесконечная персональная волна во встроенном плеере Telegram — как «Моя волна» в Яндекс Музыке.\n\n• Треки из выбранных вами каналов и из Избранного\n• Учится на прослушиваниях: дослушали — плюс, пропустили в начале — минус\n• Настроения: грустное, бодрое, спокойное, мрачное\n• Характер волны открывается, когда она узнает ваш вкус\n• Похожие исполнители из Deezer, по желанию из Last.fm\n• Скробблинг в Last.fm (включается в настройках)\n\nЗапуск: три точки на экране чатов или боковое меню → «Моя волна», либо меню ⋮ плеера. Каналы добавляются в настройках плагина или через ⋮ в самом канале. Интерфейс подстраивается под язык приложения или системы (русский или английский).\n\n———\n\nAn endless personal wave in Telegram's built-in player, inspired by My Vibe in Yandex Music.\n\n• Tracks from channels you choose and from Saved Messages\n• Learns from your listening: a track played to the end is a plus, a track skipped early is a minus\n• Moods: sad, energetic, calm, dark\n• Wave characters unlock once the wave learns your taste\n• Similar artists from Deezer, or from Last.fm if you want\n• Last.fm scrobbling (turn it on in the settings)\n\nTo start: the three dots on the chats screen or the side menu → “My Wave”, or the player's ⋮ menu. Add channels in the plugin settings or via ⋮ inside the channel. The interface follows the app or system language (Russian or English)."
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.7.1"
+__version__ = "1.7.2"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -3459,14 +3459,13 @@ class WaveScreen:
                     path.lineTo(jfloat(x), jfloat(y))
             return path
         if name == MOOD_ANY:
-            sweep = Paint(1)
-            cols = [0xFFFF7A1A, 0xFF14BEC8, 0xFF4A5CFF, 0xFF8A2EC0, 0xFFFF7A1A]
-            sweep.setShader(SweepGradient(jfloat(h), jfloat(h), jarray(jint)([_sgn(c) for c in cols]), None))
-            cv.drawRect(jfloat(0), jfloat(0), jfloat(n), jfloat(n), sweep)
-            white = Paint(1)
-            white.setShader(RadialGradient(jfloat(h), jfloat(h), jfloat(h * 0.9), jarray(jint)([_sgn(0xFFFFFFFF), _sgn(0x00FFFFFF)]),
-                                           None, Shader.TileMode.CLAMP))
-            cv.drawRect(jfloat(0), jfloat(0), jfloat(n), jfloat(n), white)
+            # flat on purpose: no gradient, no gloss; one dot per mood
+            cv.drawRect(jfloat(0), jfloat(0), jfloat(n), jfloat(n), fill(_sgn(0xFF2A2A33)))
+            r, off = n * 0.105, n * 0.15
+            for (dx, dy), c in zip(((-1, -1), (1, -1), (-1, 1), (1, 1)), (0xFFFF7A1A, 0xFF14BEC8, 0xFF4A5CFF, 0xFF8A2EC0)):
+                cv.drawCircle(jfloat(h + dx * off), jfloat(h + dy * off), jfloat(r), fill(_sgn(c)))
+            cache[key] = bmp
+            return bmp
         elif name == "Бодрое":
             radial(0xFFFFEC78, 0xFFFF5A0A)
             rays = stroke(_with_alpha(0xFFFFFAC8, 0.42), n * 0.035, n * 0.01)
@@ -3485,7 +3484,6 @@ class WaveScreen:
             for j in range(7):
                 x, y, ln = n * (0.2 + 0.6 * rnd.random()), n * (0.25 + 0.55 * rnd.random()), n * 0.12
                 cv.drawLine(jfloat(x), jfloat(y), jfloat(x - ln * 0.15), jfloat(y + ln), stroke(_with_alpha(0xFFC8DCFF, 0.6), n * 0.022))
-                cv.drawCircle(jfloat(x - ln * 0.15), jfloat(y + ln), jfloat(n * 0.032), fill(_with_alpha(0xFFDCEBFF, 0.85)))
         elif name == "Мрачное":
             radial(0xFF9646C8, 0xFF0C0416, cx=0.4, cy=0.35)
             for j in range(3):
