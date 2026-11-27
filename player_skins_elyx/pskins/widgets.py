@@ -597,6 +597,11 @@ class StreakView:
             if self.deep is not None:
                 self.deep.setVisibility(GONE)
         self.pal_key = None
+        try:
+            # nothing left to fill at the top tier: the bar goes, the count and name sit in the middle
+            self.bar.setVisibility(GONE if on else VISIBLE)
+        except Exception:
+            _dexc("StreakView.set_abyss.bar")
         self._sync_running()
 
     def _build_deep(self):
@@ -767,7 +772,7 @@ class StreakView:
             log_exc("streak enter")
 
     @_t("StreakView.bubbles")
-    def bubbles(self, count=9):
+    def bubbles(self, count=None):
         """Tsunami +1: bubbles rise from the deep and fade near the surface. Drawables in the plate's overlay,
         moved by native ObjectAnimators and removed afterwards; nothing runs in Python per frame."""
         try:
@@ -781,30 +786,39 @@ class StreakView:
                 return
             over = box.getOverlay()
             col = sgn(self.BUBBLE)
+            if count is None:
+                count = 8 if self.compact else 14
             added = []
             longest = 0
             for i in range(count):
-                r = P(1.6 + _r.random() * (2.2 if self.compact else 3.6))
-                x = int(w * (0.12 + 0.82 * _r.random()))
-                dx = int(P(-6 + _r.random() * 12))
-                ms = int(1100 + _r.random() * 900)
-                delay = int(_r.random() * 380)
+                r = P(1.4 + _r.random() * (2.0 if self.compact else 3.4))
+                x = int(w * (0.08 + 0.88 * _r.random()))
+                sway = P(4 + _r.random() * 7) * (1 if i % 2 else -1)
+                ms = int(650 + _r.random() * 500)
+                delay = int(_r.random() * 260)
                 b = A.GradientDrawable()
                 b.setShape(1)
-                b.setColor(jint(with_alpha(col, 0.14)))
-                b.setStroke(max(1, P(0.9)), jint(with_alpha(col, 0.85)))
-                r0 = Rect(x - r, h, x + r, h + 2 * r)
-                r1 = Rect(x + dx - r, -2 * r, x + dx + r, 0)
-                b.setBounds(r0)
+                b.setColor(jint(with_alpha(col, 0.16)))
+                b.setStroke(max(1, P(0.9)), jint(with_alpha(col, 0.9)))
+
+                def rect(cx, cy, rr):
+                    rr = int(rr)
+                    return Rect(int(cx) - rr, int(cy) - rr, int(cx) + rr, int(cy) + rr)
+                # zigzag up, growing a little as the pressure drops
+                keys = [rect(x, h + r, r),
+                        rect(x + sway, h * 0.68, r * 1.1),
+                        rect(x - sway * 0.7, h * 0.36, r * 1.22),
+                        rect(x + sway * 0.4, -r * 1.4, r * 1.35)]
+                b.setBounds(keys[0])
                 b.setAlpha(jint(0))
                 over.add(b)
                 added.append(b)
-                mv = ObjectAnimator.ofObject(b, "bounds", RectEvaluator(), r0, r1)
+                mv = ObjectAnimator.ofObject(b, "bounds", RectEvaluator(), keys[0], keys[1], keys[2], keys[3])
                 mv.setDuration(jlong(ms))
                 mv.setStartDelay(jlong(delay))
-                mv.setInterpolator(AccelerateInterpolator(F(0.7)))
+                mv.setInterpolator(AccelerateInterpolator(F(1.1)))
                 mv.start()
-                fa = ObjectAnimator.ofInt(b, "alpha", jarray(jint)([0, 220, 200, 0]))
+                fa = ObjectAnimator.ofInt(b, "alpha", jarray(jint)([0, 255, 235, 0]))
                 fa.setDuration(jlong(ms))
                 fa.setStartDelay(jlong(delay))
                 fa.start()
