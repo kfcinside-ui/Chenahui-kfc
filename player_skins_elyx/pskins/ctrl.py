@@ -669,15 +669,29 @@ class Ctrl:
         if b is None or self.pal is None:
             return
         off, off_key, on, on_key, bicolor = self.skin.like_icons
-        if self.p.is_liked():
+        liked = bool(self.p.is_liked())
+        prev, prev_track = getattr(b, "liked", None), getattr(b, "liked_track", None)
+        b.liked, b.liked_track = liked, self.track_id
+        # animate only a change the user just made on this same track, not a track switch or a recolor
+        anim = (prev is not None and prev != liked and prev_track == self.track_id
+                and time.time() - getattr(self, "like_touch", 0.0) < 30.0)
+        if liked:
             if bicolor:
-                b.set_icon(on, self.pal[on_key], self.pal["on_accent"])
+                if anim:
+                    b.pop(on, self.pal[on_key], self.pal["on_accent"])
+                else:
+                    b.set_icon(on, self.pal[on_key], self.pal["on_accent"])
             else:
-                b.set_icon(on)
+                if anim:
+                    b.pop(on)
+                else:
+                    b.set_icon(on)
                 b.set_tint(self.pal[on_key])
         else:
             b.set_icon(off)
             b.set_tint(self.pal[off_key])
+            if anim:
+                b.bump()
 
     @_t("Ctrl.install_collapse")
     def install_collapse(self):
@@ -746,10 +760,15 @@ class Ctrl:
         paused = as_bool(mc.isMessagePaused())
         play = self.btn.get("play")
         if play is not None:
-            play.set_icon("play" if paused else "pause")
+            play.set_icon("play" if paused else "pause", animate=True)
         rep = self.btn.get("repeat")
         if rep is not None:
-            rep.set_icon("repeat_one" if int(SharedConfig.repeatMode) == 2 else "repeat", force=True)
+            mode = int(SharedConfig.repeatMode)
+            rep.set_icon("repeat_one" if mode == 2 else "repeat", force=True)
+            last = getattr(rep, "mode", None)
+            rep.mode = mode
+            if last is not None and last != mode:
+                rep.spin()
         sh = self.btn.get("shuffle")
         if sh is not None:
             sh.set_icon("shuffle", force=True)
@@ -1302,10 +1321,12 @@ class Ctrl:
 
     @_t("Ctrl.act_like")
     def act_like(self):
+        self.like_touch = time.time()
         self.p.show_playlist_sheet(self)
 
     @_t("Ctrl.act_dislike")
     def act_dislike(self):
+        self.like_touch = time.time()
         self.p.dislike(self)
 
     @_t("Ctrl.act_timer")

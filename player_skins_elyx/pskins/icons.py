@@ -143,6 +143,15 @@ def icon_bitmap(name, size_px, color=None, color2=None):
     canvas = A.Canvas(bmp)
     s = size_px / 24.0
     canvas.scale(F(s), F(s))
+    paint_layers(canvas, name, color, color2)
+    if len(_ICON_CACHE) > 200:
+        _ICON_CACHE.clear()
+    _ICON_CACHE[key] = bmp
+    return bmp
+
+
+def paint_layers(canvas, name, color=None, color2=None):
+    """Draws an icon on a canvas already scaled to the 24-unit icon grid."""
     paint = A.Paint(1)
     for layer in ICONS[name]:
         kind, width, ops = layer[0], layer[1], layer[2]
@@ -157,10 +166,134 @@ def icon_bitmap(name, size_px, color=None, color2=None):
             paint.setStrokeCap(A.Paint.Cap.ROUND)
             paint.setStrokeJoin(A.Paint.Join.ROUND)
         canvas.drawPath(build_path(ops), paint)
-    if len(_ICON_CACHE) > 200:
-        _ICON_CACHE.clear()
-    _ICON_CACHE[key] = bmp
-    return bmp
+
+
+# ---- animation frames (played by Btn through a native AnimationDrawable, no Python per frame)
+
+_FRAME_CACHE = {}
+MORPH_FRAMES = 10
+POP_FRAMES = 18
+
+
+def _inset_triangle(pts, d):
+    """Moves a triangle's corners toward its incenter so that a stroke of width 2*d gives the original size."""
+    (ax, ay), (bx, by), (cx, cy) = pts
+    a = math.hypot(cx - bx, cy - by)
+    b = math.hypot(ax - cx, ay - cy)
+    c = math.hypot(bx - ax, by - ay)
+    per = a + b + c
+    ix, iy = (a * ax + b * bx + c * cx) / per, (a * ay + b * by + c * cy) / per
+    area = abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) / 2.0
+    k = max(0.0, (area / (per / 2.0) - d) / (area / (per / 2.0)))
+    return [(ix + (x - ix) * k, iy + (y - iy) * k) for x, y in pts]
+
+
+def _play_quads(d):
+    """The play triangle cut down the middle into two quads (TL, TR, BR, BL) to morph into the pause bars."""
+    (ax, ay), (bx, by), (cx, cy) = _inset_triangle([(7.4, 4.3), (20, 12), (7.4, 19.7)], d)
+    mx = (ax + bx) / 2.0
+    t = (mx - ax) / (bx - ax)
+    top = (mx, ay + (by - ay) * t)
+    bot = (mx, cy + (by - cy) * t)
+    return (((ax, ay), top, bot, (cx, cy)), (top, (bx, by), (bx, by), bot))
+
+
+def _pause_quads(d):
+    return tuple(((x0 + d, 4.5 + d), (x1 - d, 4.5 + d), (x1 - d, 19.5 - d), (x0 + d, 19.5 - d))
+                 for x0, x1 in ((6, 10), (14, 18)))
+
+
+def morph_frames(src, dst, size_px):
+    """Bitmaps (white masks) for play <-> pause: each half of the triangle slides into a bar."""
+    key = ("morph", src, dst, size_px)
+    got = _FRAME_CACHE.get(key)
+    if got is not None:
+        return got
+    d = 0.6
+    qa = _play_quads(d) if src == "play" else _pause_quads(d)
+    qb = _play_quads(d) if dst == "play" else _pause_quads(d)
+    s = size_px / 24.0
+    paint = A.Paint(1)
+    paint.setColor(jint(WHITE))
+    paint.setStyle(A.Paint.Style.FILL_AND_STROKE)
+    paint.setStrokeWidth(F(2 * d))
+    paint.setStrokeJoin(A.Paint.Join.ROUND)
+    frames = []
+    for i in range(1, MORPH_FRAMES):
+        t = smooth(i / float(MORPH_FRAMES))
+        bmp = A.Bitmap.createBitmap(max(1, size_px), max(1, size_px), A.Bitmap.Config.ARGB_8888)
+        canvas = A.Canvas(bmp)
+        canvas.scale(F(s), F(s))
+        for q0, q1 in zip(qa, qb):
+            path = A.Path()
+            for j in range(4):
+                x = q0[j][0] + (q1[j][0] - q0[j][0]) * t
+                y = q0[j][1] + (q1[j][1] - q0[j][1]) * t
+                if j == 0:
+                    path.moveTo(F(x), F(y))
+                else:
+                    path.lineTo(F(x), F(y))
+            path.close()
+            canvas.drawPath(path, paint)
+        frames.append(bmp)
+    frames.append(icon_bitmap(dst, size_px))
+    _cache_frames(key, frames)
+    return frames
+
+
+def _pop_scale(t):
+    """Squash, overshoot, settle: 0.6 -> 1.2 -> 0.95 -> 1.0."""
+    if t < 0.35:
+        u = 1.0 - (1.0 - t / 0.35) ** 2
+        return 0.6 + 0.6 * u
+    if t < 0.7:
+        return 1.2 - 0.25 * smooth((t - 0.35) / 0.35)
+    return 0.95 + 0.05 * smooth((t - 0.7) / 0.3)
+
+
+def pop_frames(name, icon_px, box_px, color=None, color2=None):
+    """The 'liked' icon pops in with a small burst of dots around it. White masks unless colors are given."""
+    key = ("pop", name, icon_px, box_px, color, color2)
+    got = _FRAME_CACHE.get(key)
+    if got is not None:
+        return got
+    side = max(icon_px, box_px)
+    mid = side / 2.0
+    dots = 8
+    dot_paint = A.Paint(1)
+    dot_paint.setStyle(A.Paint.Style.FILL)
+    dot_col = WHITE if color is None else color
+    frames = []
+    for i in range(1, POP_FRAMES + 1):
+        t = i / float(POP_FRAMES)
+        bmp = A.Bitmap.createBitmap(side, side, A.Bitmap.Config.ARGB_8888)
+        canvas = A.Canvas(bmp)
+        if 0.2 < t < 0.95:
+            u = (t - 0.2) / 0.75
+            dist = icon_px * (0.45 + 0.4 * (1.0 - (1.0 - u) ** 2))
+            dist = min(dist, mid - P(2))
+            rad = P(1.7) * (1.0 - u)
+            dot_paint.setColor(jint(with_alpha(dot_col, 1.0 - u * u)))
+            for k in range(dots):
+                ang = math.pi * 2.0 * k / dots - math.pi / 2.0 + (0.2 if k % 2 else 0.0)
+                rr = dist * (0.82 if k % 2 else 1.0)
+                canvas.drawCircle(F(mid + math.cos(ang) * rr), F(mid + math.sin(ang) * rr), F(max(0.5, rad)), dot_paint)
+        sc = 1.0 if i == POP_FRAMES else _pop_scale(t)
+        s = icon_px / 24.0 * sc
+        canvas.save()
+        canvas.translate(F(mid - 12.0 * s), F(mid - 12.0 * s))
+        canvas.scale(F(s), F(s))
+        paint_layers(canvas, name, color, color2)
+        canvas.restore()
+        frames.append(bmp)
+    _cache_frames(key, frames)
+    return frames
+
+
+def _cache_frames(key, frames):
+    if len(_FRAME_CACHE) > 12:
+        _FRAME_CACHE.clear()
+    _FRAME_CACHE[key] = frames
 
 
 def swoosh_bitmap(w, h):
@@ -200,4 +333,15 @@ __all__ = [
     'build_path',
     'icon_bitmap',
     'swoosh_bitmap',
+    'paint_layers',
+    '_FRAME_CACHE',
+    'MORPH_FRAMES',
+    'POP_FRAMES',
+    '_inset_triangle',
+    '_play_quads',
+    '_pause_quads',
+    'morph_frames',
+    '_pop_scale',
+    'pop_frames',
+    '_cache_frames',
 ]

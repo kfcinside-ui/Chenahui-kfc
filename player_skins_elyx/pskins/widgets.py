@@ -44,6 +44,7 @@ class Btn:
         self.tint = None
         self.icon = None
         self.bg = None
+        self.born = time.time()
         if view is None:
             view = A.ImageView(ctrl.ctx)
             view.setScaleType(A.ImageView.ScaleType.CENTER)
@@ -72,17 +73,83 @@ class Btn:
         action()
 
     @_t("Btn.set_icon")
-    def set_icon(self, icon, color=None, color2=None, force=False):
+    def set_icon(self, icon, color=None, color2=None, force=False, animate=False):
         key = (icon, color, color2)
         if key == self.icon and not force:
             return
+        prev = self.icon
         self.icon = key
-        self.view.setImageBitmap(icon_bitmap(icon, P(self.icon_dp), color, color2))
+        if not (animate and self._morph(prev, key)):
+            self.view.setImageBitmap(icon_bitmap(icon, P(self.icon_dp), color, color2))
         if color is not None:
             self.tint = None
             self.view.clearColorFilter()
         elif self.tint is not None:
             self.view.setColorFilter(color_filter(self.tint))
+
+    def _morph(self, prev, key):
+        """play <-> pause: the halves of the triangle slide into the bars. Skipped right after the button
+        appears, so opening the player does not animate."""
+        if prev is None or prev[1:] != (None, None) or key[1:] != (None, None):
+            return False
+        pair = (prev[0], key[0])
+        if pair not in (("play", "pause"), ("pause", "play")) or time.time() - self.born < 0.6:
+            return False
+        try:
+            return self.play_frames(morph_frames(pair[0], pair[1], P(self.icon_dp)), 18)
+        except Exception:
+            log_exc("btn morph")
+            return False
+
+    @_t("Btn.pop")
+    def pop(self, icon, color=None, color2=None):
+        """Shows icon with the 'liked' pop and burst."""
+        self.icon = (icon, color, color2)
+        try:
+            side = min(self.box_w, self.box_h)
+            if self.play_frames(pop_frames(icon, P(self.icon_dp), side, color, color2), 22):
+                if color is not None:
+                    self.tint = None
+                    self.view.clearColorFilter()
+                return
+        except Exception:
+            log_exc("btn pop")
+        self.set_icon(icon, color, color2, force=True)
+
+    @_t("Btn.bump")
+    def bump(self, scale_from=0.82):
+        try:
+            v = self.view
+            v.setScaleX(F(scale_from))
+            v.setScaleY(F(scale_from))
+            v.animate().scaleX(F(1.0)).scaleY(F(1.0)).setDuration(jlong(220)).start()
+        except Exception:
+            _dexc("Btn.bump")
+
+    @_t("Btn.spin")
+    def spin(self, degrees=-180.0):
+        """Turns the icon into place, used when the repeat mode changes."""
+        try:
+            from android.view.animation import DecelerateInterpolator
+            v = self.view
+            v.animate().cancel()
+            v.setRotation(F(degrees))
+            v.animate().rotation(F(0.0)).setDuration(jlong(380)).setInterpolator(DecelerateInterpolator(F(1.6))).start()
+        except Exception:
+            _dexc("Btn.spin")
+
+    @_t("Btn.play_frames")
+    def play_frames(self, frames, frame_ms):
+        """Plays bitmaps once through a native AnimationDrawable; the last frame stays as the icon."""
+        from android.graphics.drawable import AnimationDrawable, BitmapDrawable
+        res = self.view.getResources()
+        ad = AnimationDrawable()
+        for bmp in frames:
+            ad.addFrame(BitmapDrawable(res, bmp), jint(int(frame_ms)))
+        ad.setOneShot(True)
+        self.view.setImageDrawable(ad)
+        ad.start()
+        return True
 
     @_t("Btn.set_tint")
     def set_tint(self, color):
