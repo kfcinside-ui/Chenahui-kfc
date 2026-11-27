@@ -349,6 +349,312 @@ class WaveBurst:
             _dexc("WaveBurst.shake")
 
 
+class StreakView:
+    """My Wave's streak in place of the wave card while the wave plays: an emblem that gains waves with the tier,
+    the tier name, a big count and a bar to the next tier. Tall cards get two lines, short ones a single row.
+    Every change is a one-shot native animation (count slides in, bar fills, +1 floats up, a level-up sends
+    the WaveBurst rings); nothing loops, so an idle streak costs nothing."""
+
+    @_t("StreakView.__init__")
+    def __init__(self, ctrl, compact, radius):
+        self.c = ctrl
+        self.compact = compact
+        self.n = None
+        self.tier = None
+        self.best = 0
+        self.progress = 0.0
+        self.pal_key = None
+        self.inverted = False
+        ctx = ctrl.ctx
+        box = A.FrameLayout(ctx)
+        self.bg = A.GradientDrawable()
+        self.bg.setOrientation(A.GradientDrawable.Orientation.LEFT_RIGHT)
+        self.bg.setCornerRadius(F(radius))
+        box.setBackground(self.bg)
+        box.setClipToOutline(True)
+        box.setClipChildren(False)
+        self.box = box
+        e = P(20 if compact else 38)
+        self.emblem_bg = round_bg(0, oval=True)
+        self.emblem = A.ImageView(ctx)
+        self.emblem.setScaleType(A.ImageView.ScaleType.CENTER)
+        self.emblem.setBackground(self.emblem_bg)
+        self.emblem_px = P(14 if compact else 24)
+        row = A.LinearLayout(ctx)
+        row.setOrientation(A.LinearLayout.HORIZONTAL)
+        row.setGravity(16)
+        pad = P(8 if compact else 12)
+        row.setPadding(pad, 0, pad, 0)
+        row.addView(self.emblem, A.LinearLayout.LayoutParams(e, e))
+        col = A.LinearLayout(ctx)
+        col.setOrientation(A.LinearLayout.VERTICAL)
+        col.setGravity(16)
+        lp = A.LinearLayout.LayoutParams(0, -1, F(1.0))
+        lp.leftMargin = P(8 if compact else 12)
+        row.addView(col, lp)
+        self.name = ctrl._new_text(11 if compact else 12, 700)
+        self.name.setLetterSpacing(F(0.06))
+        self.num = ctrl._new_text(13 if compact else 22, 800)
+        self.sub = ctrl._new_text(11 if compact else 12, 500)
+        self.bar_bg = round_bg(0, radius=P(2))
+        self.bar_fill = round_bg(0, radius=P(2))
+        bar = A.FrameLayout(ctx)
+        bar.setBackground(self.bar_bg)
+        self.fill = A.View(ctx)
+        self.fill.setBackground(self.bar_fill)
+        self.fill.setPivotX(F(0.0))
+        bar.addView(self.fill, flp(-1, -1))
+        self.bar = bar
+        if compact:
+            line = A.LinearLayout(ctx)
+            line.setOrientation(A.LinearLayout.HORIZONTAL)
+            line.setGravity(16)
+            line.addView(self.name, A.LinearLayout.LayoutParams(-2, -2))
+            nlp = A.LinearLayout.LayoutParams(-2, -2)
+            nlp.leftMargin = P(6)
+            line.addView(self.num, nlp)
+            blp = A.LinearLayout.LayoutParams(0, P(3), F(1.0))
+            blp.leftMargin = P(8)
+            line.addView(bar, blp)
+            col.addView(line, A.LinearLayout.LayoutParams(-1, -2))
+        else:
+            top = A.LinearLayout(ctx)
+            top.setOrientation(A.LinearLayout.HORIZONTAL)
+            top.setGravity(80)
+            top.addView(self.num, A.LinearLayout.LayoutParams(-2, -2))
+            nlp = A.LinearLayout.LayoutParams(-2, -2)
+            nlp.leftMargin = P(6)
+            nlp.bottomMargin = P(2)
+            top.addView(self.name, nlp)
+            slp = A.LinearLayout.LayoutParams(0, -2, F(1.0))
+            slp.leftMargin = P(8)
+            slp.bottomMargin = P(2)
+            self.sub.setGravity(21)
+            top.addView(self.sub, slp)
+            col.addView(top, A.LinearLayout.LayoutParams(-1, -2))
+            blp = A.LinearLayout.LayoutParams(-1, P(4))
+            blp.topMargin = P(6)
+            col.addView(bar, blp)
+        box.addView(row, flp(-1, -1))
+        self.plus = ctrl._new_text(13, 800, gravity=17)
+        self.plus.setText("+1")
+        self.plus.setAlpha(F(0.0))
+        box.addView(self.plus, flp(P(40), P(20), 17))
+        for key, tv, spec in (("streak_name", self.name, (11 if compact else 12, 700)),
+                              ("streak_num", self.num, (13 if compact else 22, 800)),
+                              ("streak_sub", self.sub, (11 if compact else 12, 500)),
+                              ("streak_plus", self.plus, (13, 800))):
+            ctrl.txt[key] = tv
+            ctrl.txt_spec[key] = spec
+
+    # ---- data from My Wave
+    @staticmethod
+    def read(wave):
+        """(n, best, tier, tier name, next tier name or None, progress 0..1) or None."""
+        try:
+            import sys as _sys
+            mod = _sys.modules.get(type(wave).__module__)
+            tiers = getattr(mod, "STREAK_TIERS")
+            n, best = wave.profile.streak()
+            n, best = int(n), int(best)
+            tier = max(i for i, row in enumerate(tiers) if n >= row[0])
+            name = str(mod.tier_name(tier))
+            if tier + 1 < len(tiers):
+                low, high = tiers[tier][0], tiers[tier + 1][0]
+                return n, best, tier, name, (str(mod.tier_name(tier + 1)), high - n), (n - low) / float(max(1, high - low))
+            return n, best, tier, name, None, 1.0
+        except Exception:
+            log_exc("streak read")
+            return None
+
+    # ---- look
+    @_t("StreakView.colors")
+    def colors(self, pal, force=False):
+        if pal is None:
+            return
+        inv = self.inverted
+        acc = pal.get("accent", WHITE)
+        key = (acc, pal.get("text"), inv)
+        if key == self.pal_key and not force:
+            return
+        self.pal_key = key
+        if inv:
+            ink, ink2 = pal.get("on_accent", BLACK), with_alpha(pal.get("on_accent", BLACK), 0.7)
+            self.bg.setColors(jarray(jint)([acc, mix(acc, WHITE, 0.25)]))
+            self.emblem_bg.setColor(jint(with_alpha(ink, 0.12)))
+            self.emblem.setColorFilter(color_filter(ink))
+            self.bar_bg.setColor(jint(with_alpha(ink, 0.18)))
+            self.bar_fill.setColor(jint(ink))
+        else:
+            ink, ink2 = pal.get("text", WHITE), pal.get("text2", with_alpha(WHITE, 0.6))
+            self.bg.setColors(jarray(jint)([with_alpha(acc, 0.22), with_alpha(acc, 0.07)]))
+            self.emblem_bg.setColor(jint(with_alpha(acc, 0.22)))
+            self.emblem.setColorFilter(color_filter(acc))
+            self.bar_bg.setColor(jint(with_alpha(ink, 0.14)))
+            self.bar_fill.setColor(jint(acc))
+        self.num.setTextColor(jint(ink))
+        self.name.setTextColor(jint(acc if not inv else ink))
+        self.sub.setTextColor(jint(ink2))
+        self.plus.setTextColor(jint(acc if not inv else ink))
+
+    def _emblem(self, tier):
+        icon = "wave1" if tier < 2 else ("wave2" if tier < 4 else "wave3")
+        self.emblem.setImageBitmap(icon_bitmap(icon, self.emblem_px))
+
+    def _texts(self, d):
+        n, best, tier, name, nxt, _ = d
+        self.num.setText(str(n))
+        self.name.setText(name.upper() if not self.compact else name)
+        if not self.compact:
+            if nxt is not None:
+                self.sub.setText(T("streak_next").format(name=nxt[0], left=nxt[1]))
+            else:
+                self.sub.setText(T("streak_top"))
+
+    # ---- updates
+    @_t("StreakView.update")
+    def update(self, wave, entering=False):
+        d = self.read(wave)
+        if d is None:
+            return
+        n, best, tier, name, nxt, progress = d
+        if not entering and n == self.n and tier == self.tier:
+            return
+        prev_n, prev_tier = self.n, self.tier
+        self.n, self.tier, self.best, self.progress = n, tier, best, progress
+        inv = tier >= 4
+        if inv != self.inverted:
+            self.inverted = inv
+            self.colors(self.c.pal, force=True)
+        self._emblem(tier)
+        self._texts(d)
+        if entering or prev_n is None:
+            self.enter()
+        elif prev_tier is not None and tier > prev_tier:
+            self.level_up()
+        elif n > prev_n:
+            self.grow()
+        elif n < prev_n:
+            self.lost()
+
+    def _bar_to(self, p, ms, delay=0):
+        self.fill.animate().cancel()
+        self.fill.animate().scaleX(F(max(0.0, min(1.0, p)))).setStartDelay(jlong(delay)).setDuration(jlong(ms)) \
+            .setInterpolator(self._decel(1.5)).start()
+
+    @staticmethod
+    def _decel(f):
+        from android.view.animation import DecelerateInterpolator
+        return DecelerateInterpolator(F(f))
+
+    @staticmethod
+    def _over(f):
+        from android.view.animation import OvershootInterpolator
+        return OvershootInterpolator(F(f))
+
+    @_t("StreakView.enter")
+    def enter(self):
+        """The card has just left: the streak rises into its place, the emblem pops, the bar fills."""
+        try:
+            b = self.box
+            b.setTranslationY(F(P(10)))
+            b.setScaleX(F(0.94))
+            b.setScaleY(F(0.94))
+            b.animate().translationY(F(0)).scaleX(F(1.0)).scaleY(F(1.0)).setDuration(jlong(420)) \
+                .setInterpolator(self._over(1.6)).start()
+            e = self.emblem
+            e.setScaleX(F(0.3))
+            e.setScaleY(F(0.3))
+            e.setRotation(F(-40))
+            e.animate().scaleX(F(1.0)).scaleY(F(1.0)).rotation(F(0)).setStartDelay(jlong(120)).setDuration(jlong(460)) \
+                .setInterpolator(self._over(2.4)).start()
+            self.num.setAlpha(F(0.0))
+            self.num.setTranslationY(F(P(8)))
+            self.num.animate().alpha(F(1.0)).translationY(F(0)).setStartDelay(jlong(180)).setDuration(jlong(320)).start()
+            self.fill.setScaleX(F(0.0))
+            self._bar_to(self.progress, 700, 260)
+        except Exception:
+            log_exc("streak enter")
+
+    @_t("StreakView.grow")
+    def grow(self):
+        """One more track in a row: the count rolls up, +1 floats away, the bar moves on."""
+        try:
+            self.num.animate().cancel()
+            self.num.setTranslationY(F(P(10)))
+            self.num.setAlpha(F(0.0))
+            self.num.animate().translationY(F(0)).alpha(F(1.0)).setDuration(jlong(300)).setInterpolator(self._decel(1.5)).start()
+            p = self.plus
+            p.animate().cancel()
+            p.setAlpha(F(1.0))
+            p.setTranslationY(F(0))
+            p.animate().alpha(F(0.0)).translationY(F(-P(22))).setDuration(jlong(800)).setInterpolator(self._decel(1.2)).start()
+            e = self.emblem
+            e.setScaleX(F(1.25))
+            e.setScaleY(F(1.25))
+            e.animate().scaleX(F(1.0)).scaleY(F(1.0)).setDuration(jlong(380)).setInterpolator(self._over(3.0)).start()
+            self._bar_to(self.progress, 450)
+        except Exception:
+            log_exc("streak grow")
+
+    @_t("StreakView.level_up")
+    def level_up(self):
+        """A new tier: the bar runs full, the rings of the wave burst spread, the new emblem spins in."""
+        try:
+            self.fill.animate().cancel()
+            self.fill.animate().scaleX(F(1.0)).setDuration(jlong(260)).start()
+            acc = (self.c.pal or {}).get("accent", WHITE)
+            self.c.wave_burst().play(self.box, acc)
+            e = self.emblem
+            e.setRotation(F(-180))
+            e.setScaleX(F(0.4))
+            e.setScaleY(F(0.4))
+            e.animate().rotation(F(0)).scaleX(F(1.0)).scaleY(F(1.0)).setDuration(jlong(620)).setInterpolator(self._over(2.0)).start()
+            self.name.setAlpha(F(0.0))
+            self.name.animate().alpha(F(1.0)).setStartDelay(jlong(200)).setDuration(jlong(400)).start()
+
+            def refill():
+                try:
+                    self.fill.setScaleX(F(0.0))
+                    self._bar_to(self.progress, 500)
+                except Exception:
+                    _dexc("StreakView.refill")
+            ui(refill, 320)
+        except Exception:
+            log_exc("streak level up")
+
+    @_t("StreakView.lost")
+    def lost(self):
+        """The streak broke: a short shake and the bar drains."""
+        try:
+            from android.view.animation import CycleInterpolator
+            self.num.animate().cancel()
+            self.num.setTranslationX(F(0))
+            self.num.animate().translationX(F(P(4))).setDuration(jlong(380)).setInterpolator(CycleInterpolator(F(2.5))).start()
+            self._bar_to(self.progress, 600)
+        except Exception:
+            log_exc("streak lost")
+
+    @_t("StreakView.leave")
+    def leave(self):
+        try:
+            self.box.animate().cancel()
+            self.box.animate().alpha(F(0.0)).scaleX(F(0.94)).scaleY(F(0.94)).setDuration(jlong(200)).start()
+        except Exception:
+            _dexc("StreakView.leave")
+
+    def reset_look(self):
+        """Undoes leave() so the next show starts from a clean view."""
+        try:
+            b = self.box
+            b.animate().cancel()
+            b.setAlpha(F(1.0))
+            b.setScaleX(F(1.0))
+            b.setScaleY(F(1.0))
+        except Exception:
+            _dexc("StreakView.reset_look")
+
+
 class LineSeek:
     """A thin line with a round thumb, made of plain views."""
 
@@ -537,6 +843,7 @@ class ScWave:
 
 
 __all__ = [
+    'StreakView',
     'WaveBurst',
     'Btn',
     'LineSeek',

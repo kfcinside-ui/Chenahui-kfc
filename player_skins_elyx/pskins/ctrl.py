@@ -80,6 +80,11 @@ class Ctrl:
         self.vibe_locked = False
         self.vibe_render = None
         self.vibe_w = 0
+        self.streak = None
+        self.wave_on = None
+        self.streak_on = False
+        self.vibe_tap_at = 0.0
+        self.streak_born = 0.0
         self.swoosh = None
         self.peek_bg = None
         self.anchor = None
@@ -270,6 +275,7 @@ class Ctrl:
         box.setOnClickListener(on_click(self.act_vibe))
         self.add_view(box, flp(-1, P(52)))
         self.el["vibe"] = box
+        self.make_streak(False, P(20))
 
     @_t("Ctrl.vibe_enabled")
     def vibe_enabled(self):
@@ -400,6 +406,8 @@ class Ctrl:
         view.setOnClickListener(on_click(lambda: self._press(view, self.act_vibe)))
         self.add_view(view, lp)
         self.el["vibe"] = view
+        h = int(lp.height)
+        self.make_streak(h < P(44), P(8) if h >= P(44) else (h / 2.0 if h >= P(30) else 0.0))
         self.vibe_render = render
         self.vibe_locked = self.p.mywave() is None
         self.refresh_vibe_text()
@@ -664,6 +672,9 @@ class Ctrl:
         self.paint_like()
         self.skin.colors(pal, pc)
         self.skin.dynamic()
+        if self.streak is not None:
+            self.streak.colors(pal)
+            self.sync_streak()
 
     @_t("Ctrl.paint_like", True)
     def paint_like(self):
@@ -1019,6 +1030,13 @@ class Ctrl:
                 place(self.v[name], *rect[:4])
         if "vibe" in g:
             g["vibe_size"] = (int(g["vibe"][2]), int(g["vibe"][3]))
+            if self.streak is not None:
+                vx, vy, vw, vh = (int(v) for v in g["vibe"][:4])
+                if self.streak.compact:
+                    vw = max(vw, P(170))
+                sb = self.streak.box
+                if int(sb.getLeft()) != vx or int(sb.getTop()) != vy or int(sb.getWidth()) != vw or int(sb.getHeight()) != vh:
+                    place(sb, vx, vy, vw, vh)
         if "more" in g:
             place(self.anchor, *g["more"][:4])
         if not bool(jfield(LAYOUT, "keyboardLayout").getBoolean(self.L)):
@@ -1232,6 +1250,8 @@ class Ctrl:
         self.pin_tr = tr
         for name in self.skin.fade_main:
             self.set_alpha(name, 1.0 - smooth(f * 1.6))
+            if name == "vibe" and self.streak is not None:
+                self.set_alpha("streak", 1.0 - smooth(f * 1.6))
         self.skin.transitions(g, f)
 
     @_t("Ctrl.move")
@@ -1367,8 +1387,115 @@ class Ctrl:
         self.p.mark_saved()
         self.skin.dynamic()
 
+    # ---- My Wave streak in place of the wave card
+    @_t("Ctrl.make_streak")
+    def make_streak(self, compact, radius):
+        try:
+            sv = StreakView(self, compact, radius)
+            self.add_view(sv.box, flp(-1, P(32 if compact else 52)))
+            self.el["streak"] = sv.box
+            self.wants["streak"] = False
+            self.streak = sv
+            self.streak_born = time.time()
+            self.refresh_el("streak")
+        except Exception:
+            self.streak = None
+            log_exc("streak view")
+
+    @_t("Ctrl.sync_streak")
+    def sync_streak(self):
+        """While My Wave plays, the card that starts it goes away; the streak takes its place when the wave
+        plugin has its streak switched on. Runs with every state/colour update, so it only acts on changes."""
+        sv = self.streak
+        card = self.el.get("vibe")
+        if sv is None or card is None:
+            return
+        wave = self.p.mywave()
+        on = bool(wave is not None and getattr(wave, "active", False))
+        try:
+            show = on and bool(wave.get_setting("show_streak", True))
+        except Exception:
+            show = on
+        now = time.time()
+        animate = now - self.streak_born > 0.8
+        # let the tap effect play on the card before it leaves
+        wait = int(max(0.0, 0.45 - (now - self.vibe_tap_at)) * 1000) if animate else 0
+        if on != self.wave_on:
+            first = self.wave_on is None
+            self.wave_on = on
+            if on:
+                self._card_out(card, animate and not first, wait)
+            else:
+                self._card_in(card, animate and not first)
+        if show != self.streak_on:
+            self.streak_on = show
+            if show:
+                def go():
+                    if not self.streak_on or self.closed:
+                        return
+                    sv.reset_look()
+                    self.want("streak", True)
+                    self.refresh_el("streak")
+                    w = self.p.mywave()
+                    if w is not None:
+                        sv.update(w, entering=True)
+                ui(go, wait + (180 if animate else 0))
+            else:
+                if animate:
+                    sv.leave()
+
+                def gone():
+                    if self.streak_on or self.closed:
+                        return
+                    self.want("streak", False)
+                    sv.reset_look()
+                    self.refresh_el("streak")
+                ui(gone, 210 if animate else 0)
+        elif show and bool(self.vis_state.get("streak") == VISIBLE):
+            sv.update(wave)
+
+    def _card_out(self, card, animate, wait):
+        def fin():
+            if not self.wave_on or self.closed:
+                return
+            self.want("vibe", False)
+            try:
+                card.setScaleX(F(1.0))
+                card.setScaleY(F(1.0))
+            except Exception:
+                _dexc("Ctrl._card_out")
+            self.refresh_el("vibe")
+        if not animate:
+            fin()
+            return
+
+        def fade():
+            if not self.wave_on or self.closed:
+                return
+            try:
+                card.animate().cancel()
+                card.animate().alpha(F(0.0)).scaleX(F(0.9)).scaleY(F(0.9)).setDuration(jlong(200)).start()
+            except Exception:
+                _dexc("Ctrl._card_out.fade")
+            ui(fin, 210)
+        ui(fade, wait)
+
+    def _card_in(self, card, animate):
+        self.want("vibe", True)
+        self.refresh_el("vibe")
+        if animate:
+            try:
+                from android.view.animation import OvershootInterpolator
+                card.animate().cancel()
+                card.setScaleX(F(0.9))
+                card.setScaleY(F(0.9))
+                card.animate().scaleX(F(1.0)).scaleY(F(1.0)).setDuration(jlong(380)).setInterpolator(OvershootInterpolator(F(2.0))).start()
+            except Exception:
+                _dexc("Ctrl._card_in")
+
     @_t("Ctrl.act_vibe")
     def act_vibe(self):
+        self.vibe_tap_at = time.time()
         self.p.mywave_miss_at = 0.0
         wave = self.p.mywave()
         card = self.el.get("vibe")

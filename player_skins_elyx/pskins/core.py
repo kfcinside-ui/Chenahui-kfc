@@ -22,7 +22,7 @@ from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaCon
 
 
 
-VERSION = "0.8.2"
+VERSION = "0.8.3"
 
 PKG = "com.exteragram.messenger.player"
 SHEET = PKG + ".MusicPlayerSheet"
@@ -111,6 +111,11 @@ STR = {
     "from_music": ("Играет из музыки", "Playing from Music"),
     "lyrics_preview": ("Текст песни", "Lyrics preview"),
     "vibe_by_track": ("Моя волна по треку", "My Wave by track"),
+    "streak_row": ("подряд", "in a row"),
+    "streak_best": ("рекорд %d", "best %d"),
+    "streak_next": ("«{name}» через {left}", "{name} in {left}"),
+    "streak_top": ("высший уровень", "top level"),
+    "streak_lost": ("серия прервалась", "streak lost"),
     "vibe_short": ("Моя волна", "My Wave"),
     "vibe_opt": ("Моя волна по треку", "My Wave by track"),
     "vibe_opt_sub": ("Кнопка запуска волны по текущему треку. Без плагина «Моя волна» — с замочком",
