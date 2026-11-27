@@ -292,6 +292,7 @@ class Ctrl:
         box = A.FrameLayout(self.ctx)
         self.vibe_bg = round_bg(rgb(0x404040), radius=P(8))
         box.setBackground(self.vibe_bg)
+        box.setClipToOutline(True)
         col = A.LinearLayout(self.ctx)
         col.setOrientation(A.LinearLayout.VERTICAL)
         col.setGravity(16)
@@ -328,6 +329,7 @@ class Ctrl:
         box.setGravity(17)
         box.setPadding(P(12), 0, P(14), 0)
         box.setBackground(round_bg(with_alpha(WHITE, 0.10), radius=P(16)))
+        box.setClipToOutline(True)
         icon = A.ImageView(self.ctx)
         icon.setScaleType(A.ImageView.ScaleType.CENTER)
         tv = self._new_text(13, 700)
@@ -1369,12 +1371,22 @@ class Ctrl:
     def act_vibe(self):
         self.p.mywave_miss_at = 0.0
         wave = self.p.mywave()
+        card = self.el.get("vibe")
         if wave is not None:
             self.set_vibe_locked(False)
+            self.wave_burst().play(card, (self.pal or {}).get("accent", WHITE), self.swoosh)
             wave.action_track_wave()
             return
         self.set_vibe_locked(True)
+        self.wave_burst().shake(card)
         self.show_wave_needed()
+
+    @_t("Ctrl.wave_burst")
+    def wave_burst(self):
+        fx = getattr(self, "_wave_fx", None)
+        if fx is None:
+            fx = self._wave_fx = WaveBurst(self)
+        return fx
 
     @_t("Ctrl.activity")
     def activity(self):

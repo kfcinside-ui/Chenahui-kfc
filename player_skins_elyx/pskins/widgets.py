@@ -169,6 +169,186 @@ class Btn:
         place(self.view, rect[0], rect[1], rect[2], rect[3])
 
 
+class WaveBurst:
+    """'My Wave' start effect around a card: rings and a soft glow spread from it, a light sweep runs across it,
+    the card springs. Everything is a drawable in a view overlay moved by native ObjectAnimators, so no Python
+    runs per frame and no layout pass happens; the drawables are removed once the effect is over."""
+
+    RING_MS = 950
+    RINGS = 3
+    STAGGER = 150
+
+    @_t("WaveBurst.__init__")
+    def __init__(self, ctrl):
+        self.c = ctrl
+        self.busy_until = 0.0
+        self.glow_bmp = None
+        self.sweep_bmp = None
+
+    def _glow(self):
+        if self.glow_bmp is None:
+            n = 96
+            bmp = A.Bitmap.createBitmap(n, n, A.Bitmap.Config.ARGB_8888)
+            from android.graphics import RadialGradient, Shader
+            paint = A.Paint(1)
+            colors = jarray(jint)([sgn(0xFFFFFFFF), sgn(0x66FFFFFF), sgn(0x00FFFFFF)])
+            stops = jarray(jfloat)([0.0, 0.45, 1.0])
+            paint.setShader(RadialGradient(F(n / 2.0), F(n / 2.0), F(n / 2.0), colors, stops, Shader.TileMode.CLAMP))
+            A.Canvas(bmp).drawCircle(F(n / 2.0), F(n / 2.0), F(n / 2.0), paint)
+            self.glow_bmp = bmp
+        return self.glow_bmp
+
+    def _sweep(self):
+        if self.sweep_bmp is None:
+            w, h = 64, 4
+            bmp = A.Bitmap.createBitmap(w, h, A.Bitmap.Config.ARGB_8888)
+            from android.graphics import LinearGradient, Shader
+            paint = A.Paint(1)
+            colors = jarray(jint)([sgn(0x00FFFFFF), sgn(0x59FFFFFF), sgn(0x00FFFFFF)])
+            paint.setShader(LinearGradient(F(0), F(0), F(w), F(0), colors, None, Shader.TileMode.CLAMP))
+            A.Canvas(bmp).drawRect(F(0), F(0), F(w), F(h), paint)
+            self.sweep_bmp = bmp
+        return self.sweep_bmp
+
+    @staticmethod
+    def _bounds(d, r0, r1, ms, delay, interp):
+        from android.animation import ObjectAnimator, RectEvaluator
+        an = ObjectAnimator.ofObject(d, "bounds", RectEvaluator(), r0, r1)
+        an.setDuration(jlong(ms))
+        an.setStartDelay(jlong(delay))
+        an.setInterpolator(interp)
+        an.start()
+
+    @staticmethod
+    def _float(d, prop, v0, v1, ms, delay):
+        from android.animation import ObjectAnimator
+        from android.view.animation import DecelerateInterpolator
+        an = ObjectAnimator.ofFloat(d, prop, jarray(jfloat)([float(v0), float(v1)]))
+        an.setDuration(jlong(ms))
+        an.setStartDelay(jlong(delay))
+        an.setInterpolator(DecelerateInterpolator(F(1.2)))
+        an.start()
+
+    @staticmethod
+    def _alpha(d, a0, a1, ms, delay):
+        from android.animation import ObjectAnimator
+        an = ObjectAnimator.ofInt(d, "alpha", jarray(jint)([int(a0), int(a1)]))
+        an.setDuration(jlong(ms))
+        an.setStartDelay(jlong(delay))
+        an.start()
+
+    @_t("WaveBurst.play")
+    def play(self, card, color, swoosh=None):
+        now = time.time()
+        if now < self.busy_until or card is None:
+            self.spring(card)
+            return
+        self.spring(card)
+        try:
+            self._play(card, color, swoosh)
+            self.busy_until = now + (self.RING_MS + self.STAGGER * self.RINGS) / 1000.0
+        except Exception:
+            log_exc("wave burst")
+
+    def _play(self, card, color, swoosh):
+        from android.graphics import Rect
+        from android.graphics.drawable import BitmapDrawable
+        from android.view.animation import DecelerateInterpolator, AccelerateDecelerateInterpolator
+        host = self.c.L
+        over = host.getOverlay()
+        res = card.getResources()
+        l, t, r, b = int(card.getLeft()), int(card.getTop()), int(card.getRight()), int(card.getBottom())
+        w, h = max(1, r - l), max(1, b - t)
+        cx, cy = (l + r) // 2, (t + b) // 2
+        reach = int(max(w * 0.62, h * 2.2, P(90)))
+        added = []
+
+        def box(rx, ry):
+            return Rect(cx - int(rx), cy - int(ry), cx + int(rx), cy + int(ry))
+
+        glow = BitmapDrawable(res, self._glow())
+        glow.setTint(jint(color))
+        glow.setBounds(box(h * 0.5, h * 0.5))
+        over.add(glow)
+        added.append((over, glow))
+        self._bounds(glow, box(h * 0.5, h * 0.5), box(reach * 0.9, reach * 0.62), 700, 0, DecelerateInterpolator(F(1.4)))
+        self._alpha(glow, 150, 0, 700, 0)
+
+        radius = float(min(h / 2.0, P(20)))
+        grow = reach * 0.5
+        for i in range(self.RINGS):
+            ring = A.GradientDrawable()
+            ring.setColor(jint(0))
+            ring.setStroke(jint(max(1, P(1.8 - 0.4 * i))), jint(color))
+            ring.setCornerRadius(F(radius))
+            ring.setBounds(Rect(l, t, r, b))
+            ring.setAlpha(jint(0))
+            over.add(ring)
+            added.append((over, ring))
+            delay = i * self.STAGGER
+            m = int(grow * (1.0 - 0.18 * i))
+            self._bounds(ring, Rect(l, t, r, b), Rect(l - m, t - m, r + m, b + m), self.RING_MS, delay,
+                         DecelerateInterpolator(F(1.2)))
+            self._float(ring, "cornerRadius", radius, radius + m, self.RING_MS, delay)
+            self._alpha(ring, 170 - 40 * i, 0, self.RING_MS, delay)
+
+        sweep = BitmapDrawable(res, self._sweep())
+        sw = int(max(h * 1.6, w * 0.35))
+        r0 = Rect(-sw, 0, 0, h)
+        r1 = Rect(w, 0, w + sw, h)
+        sweep.setBounds(r0)
+        card_over = card.getOverlay()
+        card_over.add(sweep)
+        added.append((card_over, sweep))
+        self._bounds(sweep, r0, r1, 620, 60, AccelerateDecelerateInterpolator())
+
+        if swoosh is not None:
+            try:
+                swoosh.animate().cancel()
+                swoosh.setScaleX(F(1.18))
+                swoosh.setAlpha(F(0.35))
+                swoosh.animate().scaleX(F(1.0)).alpha(F(1.0)).setDuration(jlong(900)) \
+                    .setInterpolator(DecelerateInterpolator(F(1.5))).start()
+            except Exception:
+                _dexc("WaveBurst.swoosh")
+
+        def cleanup():
+            for ov, d in added:
+                try:
+                    ov.remove(d)
+                except Exception:
+                    _dexc("WaveBurst.cleanup")
+        ui(cleanup, self.RING_MS + self.STAGGER * self.RINGS + 120)
+
+    @_t("WaveBurst.spring")
+    def spring(self, card):
+        if card is None:
+            return
+        try:
+            from android.view.animation import OvershootInterpolator
+            card.animate().cancel()
+            card.setScaleX(F(0.94))
+            card.setScaleY(F(0.94))
+            card.animate().scaleX(F(1.0)).scaleY(F(1.0)).setDuration(jlong(420)) \
+                .setInterpolator(OvershootInterpolator(F(2.6))).start()
+        except Exception:
+            _dexc("WaveBurst.spring")
+
+    @_t("WaveBurst.shake")
+    def shake(self, card):
+        """No My Wave plugin: a short 'no' shake before the explanation."""
+        if card is None:
+            return
+        try:
+            from android.view.animation import CycleInterpolator
+            card.animate().cancel()
+            card.setTranslationX(F(0.0))
+            card.animate().translationX(F(P(6))).setDuration(jlong(360)) \
+                .setInterpolator(CycleInterpolator(F(2.0))).start()
+        except Exception:
+            _dexc("WaveBurst.shake")
+
+
 class LineSeek:
     """A thin line with a round thumb, made of plain views."""
 
@@ -357,6 +537,7 @@ class ScWave:
 
 
 __all__ = [
+    'WaveBurst',
     'Btn',
     'LineSeek',
     'ScWave',
