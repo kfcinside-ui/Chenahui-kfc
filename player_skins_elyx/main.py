@@ -706,7 +706,7 @@ class PlayerSkinsPlugin(BasePlugin):
                 if did >= 0 or did in seen:
                     continue
                 chat = mc.getChat(A.Long.valueOf(-did))
-                if chat is None or not ChatObject.isChannel(chat):
+                if chat is None or not ChatObject.isChannel(chat) or bool(getattr(chat, "megagroup", False)):
                     continue
                 try:
                     if not ChatObject.canPost(chat):
@@ -720,8 +720,85 @@ class PlayerSkinsPlugin(BasePlugin):
         out.sort(key=lambda x: x[1].lower())
         return out
 
+    @_t("PlayerSkinsPlugin.add_playlist")
+    def add_playlist(self, did, title, on_added=None):
+        if not isinstance(self.playlists.data, list):
+            self.playlists.data = []
+        if any(int(p.get("did", 0)) == did for p in self.playlists.data):
+            toast(T("pl_exists"))
+            return
+        self.playlists.data.append({"did": did, "title": title, "tracks": {}})
+        self.playlists.save_async()
+        if on_added is not None:
+            ui(on_added)
+
+    @_t("PlayerSkinsPlugin.native_channel_picker")
+    def native_channel_picker(self, on_added=None):
+        """Telegram's own chat list in picker mode, channels only: the list holds the channels this account
+        may post to (MessagesController.canAddToForward), a tap hands the channel straight back, no extra
+        questions. Opened as a sheet, so it lands above the player. False if this app version can not."""
+        try:
+            from android.os import Bundle
+            from org.telegram.ui import DialogsActivity
+            from client_utils import get_last_fragment
+            from org.telegram.messenger import MessagesController, ChatObject
+            last = get_last_fragment()
+            if last is None:
+                return False
+            args = Bundle()
+            args.putBoolean("onlySelect", True)
+            try:
+                kind = int(DialogsActivity.DIALOGS_TYPE_START_ATTACH_BOT)
+            except Exception:
+                kind = 14
+            args.putInt("dialogsType", kind)
+            for key in ("allowUsers", "allowBots", "allowGroups", "allowMegagroups", "allowLegacyGroups"):
+                args.putBoolean(key, False)
+            args.putBoolean("allowChannels", True)
+            args.putBoolean("checkCanWrite", True)
+            args.putBoolean("allowGlobalSearch", False)
+            args.putBoolean("resetDelegate", False)
+            args.putBoolean("closeFragment", False)
+            frag = DialogsActivity(args)
+            plugin = self
+
+            class _Pick(dynamic_proxy(find_class("org.telegram.ui.DialogsActivity$DialogsActivityDelegate"))):
+                def didSelectDialogs(self, *a):
+                    try:
+                        fragment, dids = a[0], a[1]
+                        key = dids.get(0) if dids is not None and int(dids.size()) > 0 else None
+                        did = int(getattr(key, "dialogId", key)) if key is not None else 0
+                        try:
+                            fragment.finishFragment()
+                        except Exception:
+                            _dexc("picker finish")
+                        if did >= 0:
+                            return True
+                        mc = MessagesController.getInstance(UserConfig.selectedAccount)
+                        chat = mc.getChat(A.Long.valueOf(-did))
+                        if chat is None or bool(getattr(chat, "megagroup", False)) or not ChatObject.canPost(chat):
+                            toast(T("pl_no_channels"))
+                            return True
+                        plugin.add_playlist(did, str(chat.title or did), on_added)
+                    except Exception:
+                        log_exc("picker select")
+                    return True
+            self._picker_delegate = _Pick()
+            frag.setDelegate(self._picker_delegate)
+            try:
+                last.showAsSheet(frag)
+            except Exception:
+                _dexc("picker as sheet")
+                return False
+            return True
+        except Exception:
+            log_exc("native channel picker")
+            return False
+
     @_t("PlayerSkinsPlugin.show_channel_picker")
     def show_channel_picker(self, act, on_added=None):
+        if self.native_channel_picker(on_added):
+            return
         channels = self.list_user_channels()
         if not channels:
             toast(T("pl_no_channels"))
@@ -745,15 +822,7 @@ class PlayerSkinsPlugin(BasePlugin):
 
             def pick(idx):
                 did, title = channels[idx]
-                if not isinstance(self.playlists.data, list):
-                    self.playlists.data = []
-                if any(int(p.get("did", 0)) == did for p in self.playlists.data):
-                    toast(T("pl_exists"))
-                    return
-                self.playlists.data.append({"did": did, "title": title, "tracks": {}})
-                self.playlists.save_async()
-                if on_added is not None:
-                    ui(on_added)
+                self.add_playlist(did, title, on_added)
 
             b.setItems(labels, _ItemClick(pick))
             b.setNegativeButton(T("close"), dialog_button(lambda: None))
