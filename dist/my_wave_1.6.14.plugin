@@ -2,7 +2,7 @@ __id__ = "my_wave"
 __name__ = "Моя волна · My Wave"
 __description__ = "Бесконечная персональная волна во встроенном плеере Telegram — как «Моя волна» в Яндекс Музыке.\n\n• Треки из выбранных вами каналов и из Избранного\n• Учится на прослушиваниях: дослушали — плюс, пропустили в начале — минус\n• Настроения: грустное, бодрое, спокойное, мрачное\n• Характер волны открывается, когда она узнает ваш вкус\n• Похожие исполнители из Deezer, по желанию из Last.fm\n• Скробблинг в Last.fm (включается в настройках)\n\nЗапуск: три точки на экране чатов или боковое меню → «Моя волна», либо меню ⋮ плеера. Каналы добавляются в настройках плагина или через ⋮ в самом канале. Интерфейс подстраивается под язык приложения или системы (русский или английский).\n\n———\n\nAn endless personal wave in Telegram's built-in player, inspired by My Vibe in Yandex Music.\n\n• Tracks from channels you choose and from Saved Messages\n• Learns from your listening: a track played to the end is a plus, a track skipped early is a minus\n• Moods: sad, energetic, calm, dark\n• Wave characters unlock once the wave learns your taste\n• Similar artists from Deezer, or from Last.fm if you want\n• Last.fm scrobbling (turn it on in the settings)\n\nTo start: the three dots on the chats screen or the side menu → “My Wave”, or the player's ⋮ menu. Add channels in the plugin settings or via ⋮ inside the channel. The interface follows the app or system language (Russian or English)."
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.6.13"
+__version__ = "1.6.14"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -445,6 +445,8 @@ EN = {
     "Вкладка «Волна» внизу": "“Wave” tab at the bottom",
     "Кнопка в нижней панели приложения открывает панель волны": "A button in the app's bottom bar opens the wave panel",
     "Вкладка внизу": "Bottom tab",
+    "панель вкладок не найдена": "tab bar not found",
+    "нет активности": "no activity",
     "Счётчик прослушанных подряд внизу панели и в плеере":
         "A counter of tracks played in a row at the bottom of the panel and in the player",
     "Каналы-источники": "Source channels",
@@ -3371,65 +3373,135 @@ class MyWavePlugin(BasePlugin):
     # ---- the «Волна» tab in the app's bottom bar (Telegram 12 main tabs)
     def _install_tab_hook(self):
         self._tabs = []
+        res = "ok"
         cls = java_class(TABS_CLASS)
         if cls is None:
-            return tl("класс не найден")
+            res = tl("класс не найден") + " (MainTabsActivity)"
+        else:
+            try:
+                m = cls.getDeclaredMethod("createView", java_class("android.content.Context"))
+                m.setAccessible(True)
+                self.hook_method(m, _TabsHook(self))
+            except Exception as e:
+                res = tl("нет (%s)") % e
+        # the bar is usually on screen already when the plugin loads: look for it a few times
+        for delay in (500, 1500, 4000, 9000):
+            ui(self._tab_attach_current, delay)
+        return res
+    def _tab_note(self, text):
         try:
-            m = cls.getDeclaredMethod("createView", java_class("android.content.Context"))
-            m.setAccessible(True)
-            self.hook_method(m, _TabsHook(self))
-        except Exception as e:
-            return tl("нет (%s)") % e
-        ui(self._tab_attach_current, 600)
-        return "ok"
-    def _tab_attach_current(self):
-        """The bar may already be on screen when the plugin loads or the switch is turned on."""
-        try:
-            frag = get_last_fragment()
-            cls = java_class(TABS_CLASS)
-            if frag is not None and cls is not None and cls.isInstance(frag):
-                self._tab_attach(frag)
+            self.hook_status["Вкладка внизу"] = text
         except Exception:
-            wlog_exc("tab attach current")
-    def _tab_attach(self, act):
+            pass
+    def _find_tab_bar(self, root):
+        """The view group whose children include GlassTabView tabs (exteraGram may rename the activity,
+        so the bar is found by its tabs). Returns (bar, first tab) or (None, None)."""
+        stack = [root]
+        seen = 0
+        while stack and seen < 4000:
+            v = stack.pop()
+            seen += 1
+            try:
+                n = int(v.getChildCount())
+            except Exception:
+                continue
+            first = None
+            for i in range(n):
+                c = v.getChildAt(i)
+                if c is None:
+                    continue
+                if first is None and str(c.getClass().getName()).endswith("GlassTabView"):
+                    first = c
+                stack.append(c)
+            if first is not None and n >= 2:
+                return v, first
+        return None, None
+    def _tab_clues(self, root):
+        """Class names on screen that look like a tab bar, so a miss can be fixed from the diagnostics."""
+        names, stack, seen = set(), [root], 0
+        while stack and seen < 4000:
+            v = stack.pop()
+            seen += 1
+            try:
+                name = str(v.getClass().getName())
+                if re.search(r"tab|bottom|navigation", name, re.I):
+                    names.add(name.split(".")[-1])
+                for i in range(int(v.getChildCount())):
+                    stack.append(v.getChildAt(i))
+            except Exception:
+                continue
+        return (": " + ", ".join(sorted(names)[:8])) if names else ""
+    def _tab_attach_current(self):
         if not self.get_setting("main_tab", True):
             return
-        from hook_utils import get_private_field
-        from java import jclass, dynamic_proxy
-        bar = get_private_field(act, "tabsView")
-        tabs = get_private_field(act, "tabs")
-        if bar is None:
+        try:
+            frag = get_last_fragment()
+            act = frag.getParentActivity() if frag is not None else None
+            if act is None:
+                self._tab_note(tl("нет активности"))
+                return
+            self._tab_attach_root(act.getWindow().getDecorView(), None)
+        except Exception as e:
+            self._tab_note(tl("ошибка: %s") % e)
+            wlog_exc("tab attach current")
+    def _tab_attach(self, act):
+        """From the createView hook: the bar is a field there; fall back to searching the new view."""
+        if not self.get_setting("main_tab", True):
             return
+        try:
+            from hook_utils import get_private_field
+            bar = get_private_field(act, "tabsView")
+            tabs = get_private_field(act, "tabs")
+            first = tabs[0] if tabs is not None and len(tabs) > 0 else None
+            if bar is not None and first is not None:
+                self._tab_add(bar, first, act.getResourceProvider())
+                return
+            view = act.getFragmentView()
+            if view is not None:
+                self._tab_attach_root(view, act.getResourceProvider())
+        except Exception as e:
+            self._tab_note(tl("ошибка: %s") % e)
+            wlog_exc("tab attach")
+    def _tab_attach_root(self, root, provider):
+        bar, first = self._find_tab_bar(root)
+        if bar is None:
+            if not any(t.getParent() is not None for _, t in getattr(self, "_tabs", [])):
+                self._tab_note(tl("панель вкладок не найдена") + self._tab_clues(root))
+            return
+        self._tab_add(bar, first, provider)
+    def _tab_add(self, bar, first, provider):
+        from java import jclass, dynamic_proxy
         self._tabs = [(b, t) for b, t in getattr(self, "_tabs", []) if t.getParent() is not None]
         if any(b.equals(bar) for b, _ in self._tabs):
             return
-        tab_cls = jclass(TAB_VIEW_CLASS)
-        music = jclass(TAB_VIEW_CLASS + "$TabAnimation").MUSIC
+        tab_cls_name = str(first.getClass().getName())
+        tab_cls = jclass(tab_cls_name)
+        anim_cls = jclass(tab_cls_name + "$TabAnimation")
+        icon = None
+        for name in ("MUSIC", "CHATS"):
+            try:
+                icon = getattr(anim_cls, name)
+                break
+            except Exception:
+                continue
         label_res = jclass("org.telegram.messenger.R$string").MainTabsChats
-        ctx = bar.getContext()
-        tab = tab_cls.createMainTab(ctx, act.getResourceProvider(), music, label_res)
+        tab = tab_cls.createMainTab(bar.getContext(), provider, icon, label_res)
         tab.setText(tl("Волна"))
         plugin = self
         class _Click(dynamic_proxy(java_class("android.view.View$OnClickListener"))):
             def onClick(self, v):
                 ui(plugin.ui_wave_panel)
         tab.setOnClickListener(_Click())
-        index = int(bar.getChildCount())
-        try:
-            if tabs is not None and len(tabs) > 0:
-                index = int(bar.indexOfChild(tabs[0])) + 1
-        except Exception:
-            pass
+        index = int(bar.indexOfChild(first)) + 1
         bar.addView(tab, index)
-        try:
-            bar.addTabToIgnoreClick(tab)
-        except Exception:
-            pass
-        try:
-            bar.setViewVisible(tab, True, False)
-        except Exception:
-            pass
+        for call in (lambda: bar.addTabToIgnoreClick(tab), lambda: bar.setViewVisible(tab, True, False),
+                     lambda: bar.requestLayout()):
+            try:
+                call()
+            except Exception:
+                pass
         self._tabs.append((bar, tab))
+        self._tab_note("ok (%s)" % str(bar.getClass().getSimpleName()))
     def _tab_detach_all(self):
         for bar, tab in list(getattr(self, "_tabs", [])):
             try:
