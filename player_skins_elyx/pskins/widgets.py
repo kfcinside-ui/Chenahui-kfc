@@ -556,23 +556,24 @@ class StreakView:
 
     # ---- Tsunami: the abyss
     ABYSS_BG = (0xFF010308, 0xFF020A12, 0xFF03131C)
-    GOLD = 0xFFE9C46A
-    GOLD_HI = 0xFFFFE7AE
-    DEEP_TEXT = 0xFF7F98A6
+    INK = 0xFF4E9CCB          # the abyss ink: a slightly dark sky blue (named INK for history only)
+    INK_HI = 0xFF7DBDE3       # the count: the same blue, a step lighter
+    DEEP_TEXT = 0xFF56778C
+    BUBBLE = 0xFF9ED4F2
     WAVE_LAYERS = ((0x4A0E5866, 0.62, 14000), (0x3A178694, 0.44, 9500), (0x2A6FD0D4, 0.28, 6500))
 
     def _abyss_colors(self):
-        gold, hi = sgn(self.GOLD), sgn(self.GOLD_HI)
+        ink, hi = sgn(self.INK), sgn(self.INK_HI)
         self.bg.setColors(jarray(jint)([sgn(c) for c in self.ABYSS_BG]))
-        self.bg.setStroke(max(1, P(1)), jint(with_alpha(gold, 0.55)))
-        self.emblem_bg.setColor(jint(with_alpha(gold, 0.10)))
-        self.emblem_bg.setStroke(max(1, P(1.2)), jint(with_alpha(gold, 0.8)))
-        self.emblem.setColorFilter(color_filter(gold))
+        self.bg.setStroke(max(1, P(1)), jint(with_alpha(ink, 0.55)))
+        self.emblem_bg.setColor(jint(with_alpha(ink, 0.10)))
+        self.emblem_bg.setStroke(max(1, P(1.2)), jint(with_alpha(ink, 0.8)))
+        self.emblem.setColorFilter(color_filter(ink))
         self.bar_bg.setColor(jint(with_alpha(WHITE, 0.07)))
-        self.bar_fill.setColor(jint(gold))
+        self.bar_fill.setColor(jint(ink))
         self.num.setTextColor(jint(hi))
-        self.num.setShadowLayer(F(P(6)), F(0), F(0), jint(with_alpha(gold, 0.75)))
-        self.name.setTextColor(jint(gold))
+        self.num.setShadowLayer(F(P(6)), F(0), F(0), jint(with_alpha(ink, 0.55)))
+        self.name.setTextColor(jint(ink))
         self.name.setLetterSpacing(F(0.32 if not self.compact else 0.18))
         self.sub.setTextColor(jint(sgn(self.DEEP_TEXT)))
         self.plus.setTextColor(jint(hi))
@@ -614,7 +615,7 @@ class StreakView:
             x, y = rnd.random() * sw, rnd.random() * sh * 0.6
             r = P(0.35 + rnd.random() * 0.55)
             a = 0.18 + rnd.random() * 0.45
-            paint.setColor(jint(with_alpha(sgn(self.GOLD_HI) if i % 5 else WHITE, a)))
+            paint.setColor(jint(with_alpha(sgn(self.BUBBLE) if i % 5 else WHITE, a * 0.8)))
             cv.drawCircle(F(x), F(y), F(max(0.6, r)), paint)
         sv = A.ImageView(ctx)
         sv.setScaleType(A.ImageView.ScaleType.CENTER)
@@ -765,9 +766,65 @@ class StreakView:
         except Exception:
             log_exc("streak enter")
 
+    @_t("StreakView.bubbles")
+    def bubbles(self, count=9):
+        """Tsunami +1: bubbles rise from the deep and fade near the surface. Drawables in the plate's overlay,
+        moved by native ObjectAnimators and removed afterwards; nothing runs in Python per frame."""
+        try:
+            import random as _r
+            from android.animation import ObjectAnimator, RectEvaluator
+            from android.graphics import Rect
+            from android.view.animation import AccelerateInterpolator
+            box = self.box
+            w, h = int(box.getWidth()), int(box.getHeight())
+            if w <= 0 or h <= 0:
+                return
+            over = box.getOverlay()
+            col = sgn(self.BUBBLE)
+            added = []
+            longest = 0
+            for i in range(count):
+                r = P(1.6 + _r.random() * (2.2 if self.compact else 3.6))
+                x = int(w * (0.12 + 0.82 * _r.random()))
+                dx = int(P(-6 + _r.random() * 12))
+                ms = int(1100 + _r.random() * 900)
+                delay = int(_r.random() * 380)
+                b = A.GradientDrawable()
+                b.setShape(1)
+                b.setColor(jint(with_alpha(col, 0.14)))
+                b.setStroke(max(1, P(0.9)), jint(with_alpha(col, 0.85)))
+                r0 = Rect(x - r, h, x + r, h + 2 * r)
+                r1 = Rect(x + dx - r, -2 * r, x + dx + r, 0)
+                b.setBounds(r0)
+                b.setAlpha(jint(0))
+                over.add(b)
+                added.append(b)
+                mv = ObjectAnimator.ofObject(b, "bounds", RectEvaluator(), r0, r1)
+                mv.setDuration(jlong(ms))
+                mv.setStartDelay(jlong(delay))
+                mv.setInterpolator(AccelerateInterpolator(F(0.7)))
+                mv.start()
+                fa = ObjectAnimator.ofInt(b, "alpha", jarray(jint)([0, 220, 200, 0]))
+                fa.setDuration(jlong(ms))
+                fa.setStartDelay(jlong(delay))
+                fa.start()
+                longest = max(longest, ms + delay)
+
+            def cleanup():
+                for d in added:
+                    try:
+                        over.remove(d)
+                    except Exception:
+                        _dexc("StreakView.bubbles.cleanup")
+            ui(cleanup, longest + 100)
+        except Exception:
+            log_exc("streak bubbles")
+
     @_t("StreakView.grow")
     def grow(self):
         """One more track in a row: the count rolls up, +1 floats away, the bar moves on."""
+        if self.abyss:
+            self.bubbles()
         try:
             self.num.animate().cancel()
             self.num.setTranslationY(F(P(10)))
