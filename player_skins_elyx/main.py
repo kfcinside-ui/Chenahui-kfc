@@ -1,0 +1,1287 @@
+"""Player Skins: entry module. The plugin class lives here, everything else in pskins/."""
+import bisect
+import colorsys
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+import threading
+import time
+import traceback
+from base_plugin import BasePlugin
+from android_utils import run_on_ui_thread, OnClickListener, R as JRunnable
+from ui.settings import Header, Divider, Switch, Selector, Text
+from ui.bulletin import BulletinHelper
+from hook_utils import find_class, get_private_field
+from file_utils import get_plugins_dir
+from java import jfloat, jint, jlong, jarray, dynamic_proxy
+from java.util import Locale
+from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaController, UserConfig, LocaleController, SharedConfig
+from base_plugin import BasePlugin
+from pskins.core import *  # noqa
+from pskins.util import *  # noqa
+from pskins.icons import *  # noqa
+from pskins.media import *  # noqa
+from pskins.services import *  # noqa
+from pskins.widgets import *  # noqa
+from pskins.skin_base import *  # noqa
+from pskins.lyrics import *  # noqa
+from pskins.skins import *  # noqa
+from pskins.ctrl import *  # noqa
+
+
+# ---------------------------------------------------------------- plugin
+
+class PlayerSkinsPlugin(BasePlugin):
+    def set_setting(self, key, value, *a, **kw):
+        k = str(key)
+        if not k.startswith("_"):
+            _dinfo("setting %s = %s" % (k, "***" if any(s in k.lower() for s in _SECRETISH) else _dsafe(value, 80)))
+        return super().set_setting(key, value, *a, **kw)
+    @_t("PlayerSkinsPlugin.on_plugin_load")
+    def on_plugin_load(self):
+        self.ctrl = None
+        self.hooks_ok = {}
+        self.mywave_inst = None
+        self.mywave_miss_at = 0.0
+        self.mywave_gc_at = 0.0
+        self.wave_jobs = set()
+        self.mini_paint = None
+        self.menu_for = None
+        self.stats = {}
+        base = os.path.join(get_plugins_dir(), "player_skins_data")
+        try:
+            os.makedirs(base, exist_ok=True)
+        except Exception:
+            log_exc("data dir")
+        self.dir = base
+        _dbg_start(os.path.join(base, "player_skins_session.txt"), self)
+        _dbg_set_debug(self.get_setting("debug", False))
+        self.fonts = Fonts(os.path.join(base, "fonts"))
+        self.fonts.on_ready = self._fonts_ready
+        self.likes = Store(os.path.join(base, "likes.json"), {})
+        self.playlists = Store(os.path.join(base, "playlists.json"), [])
+        self.saved = Store(os.path.join(base, "saved.json"), {})
+        self.waves = Store(os.path.join(base, "waves.json"), {})
+        self.photos = ArtistPhotos(os.path.join(base, "artists"))
+        self.timer = SleepTimer(self)
+        log("load: version %s, style=%s, theme=%s" % (VERSION, self.style(), self.get_setting("theme", 0)))
+        self._install_hooks()
+        ui(self._attach_existing, 300)
+
+    @_t("PlayerSkinsPlugin.on_plugin_unload")
+    def on_plugin_unload(self):
+        try:
+            self.timer.shutdown()
+            ctrl = self.ctrl
+            self.ctrl = None
+            if ctrl is not None:
+                ctrl.close()
+        except Exception:
+            log_exc("unload")
+        _dbg_stop()
+
+    # ---- settings
+    @_t("PlayerSkinsPlugin.style")
+    def style(self):
+        try:
+            return int(self.get_setting("style", STYLE_SPOTIFY) or 0)
+        except Exception:
+            _dexc("PlayerSkinsPlugin.style:L5182")
+            return STYLE_OFF
+
+    @_t("PlayerSkinsPlugin.style_name")
+    def style_name(self, style=None):
+        style = self.style() if style is None else style
+        return STYLE_NAMES[style] if 0 < style < len(STYLE_NAMES) else None
+
+    @_t("PlayerSkinsPlugin.per_style")
+    def per_style(self, name, style=None):
+        """A switch kept separately for every style. Before 0.4 it was one for all, so that value is the default."""
+        key = self.style_name(style)
+        legacy = self.get_setting(name, True)
+        if key is None:
+            return bool(legacy)
+        return bool(self.get_setting("%s_%s" % (name, key), legacy))
+
+    @_t("PlayerSkinsPlugin.fonts_enabled")
+    def fonts_enabled(self):
+        return self.per_style("fonts")
+
+    @_t("PlayerSkinsPlugin.photos_enabled")
+    def photos_enabled(self):
+        return bool(self.get_setting("photos", True))
+
+    @_t("PlayerSkinsPlugin.hide_others")
+    def hide_others(self):
+        return self.per_style("others")
+
+    @_t("PlayerSkinsPlugin.timer_enabled")
+    def timer_enabled(self):
+        return self.per_style("timer")
+
+    @_t("PlayerSkinsPlugin.is_dark")
+    def is_dark(self):
+        theme = int(self.get_setting("theme", 0) or 0)
+        if theme == 0:
+            return True
+        if theme == 1:
+            return False
+        try:
+            from org.telegram.ui.ActionBar import Theme
+            return bool(Theme.isCurrentThemeDark())
+        except Exception:
+            _dexc("PlayerSkinsPlugin.is_dark:L5226")
+            return True
+
+    @_t("PlayerSkinsPlugin.create_settings")
+    def create_settings(self):
+        """Only the selected style's settings are listed; picking another style rebuilds the page."""
+        _LANG["ru"] = None
+        style = self.style()
+        items = [
+            Header(text=T("hdr_main")),
+            Text(text=T("md3"), icon="msg_info", accent=True, subtext=T("md3_sub"),
+                 on_click=lambda v: ui(self.open_md3)),
+            Selector(key="style", text=T("style"), default=STYLE_SPOTIFY,
+                     items=[T("style_off"), "Spotify", T("style_y"), "SoundCloud"], icon="msg_filled_data_music",
+                     on_change=self._style_changed),
+        ]
+        name = self.style_name(style)
+        if name is None:
+            items.append(Divider(text=T("pick_style")))
+            items.append(Switch(key="debug", text=T("debug"), subtext=T("debug_sub"), default=False, on_change=self._on_debug))
+            items.append(Text(text=T("log"), icon="msg_info", on_click=lambda v: self.send_log()))
+            return items
+        if style == STYLE_SPOTIFY:
+            title = "Spotify"
+        elif style == STYLE_YANDEX:
+            title = T("style_y")
+        else:
+            title = "SoundCloud"
+        items.append(Header(text=T("hdr_style") % title))
+        if style == STYLE_YANDEX:
+            items.append(Selector(key="theme", text=T("theme"), default=0,
+                                  items=[T("theme_dark"), T("theme_light"), T("theme_tg")], on_change=self._changed))
+        items.append(Switch(key="fonts_" + name, text=T("font_one"), subtext=T("font_one_sub") % FONT_NAMES[name],
+                            default=self.per_style("fonts"), on_change=self._changed))
+        if style == STYLE_YANDEX:
+            items.append(Switch(key="photos", text=T("photos"), subtext=T("photos_sub"), default=True,
+                                on_change=self._changed))
+        if style == STYLE_SOUNDCLOUD:
+            items.append(Switch(key="real_wave", text=T("wave"), subtext=T("wave_sub"), default=True))
+        items.append(Switch(key="mini_" + name, text=T("mini"), default=self.per_style("mini"), on_change=self._changed))
+        timer_on = self.per_style("timer")
+        if style == STYLE_SPOTIFY:
+            items.append(Switch(key="timer_" + name, text=T("timer_on"), subtext=T("timer_sub_button"), default=timer_on,
+                                on_change=self._spotify_timer_changed))
+            if timer_on:
+                items.append(Selector(key="timer_place", text=T("timer_place"), default=0,
+                                      items=[T("timer_row"), T("timer_repeat")], on_change=self._changed))
+            items.append(Switch(key="swipe_lyrics", text=T("swipe"), subtext=T("swipe_sub"), default=True))
+            items.append(Switch(key="spicy_lyrics", text=T("spicy"), subtext=T("spicy_sub"), default=True))
+        else:
+            items.append(Switch(key="timer_" + name, text=T("timer_on"), subtext=T("timer_sub_menu"), default=timer_on,
+                                on_change=self._changed))
+        if style in (STYLE_SPOTIFY, STYLE_SOUNDCLOUD):
+            items.append(Switch(key="vibe_" + name, text=T("vibe_opt"), subtext=T("vibe_opt_sub"), default=False,
+                                on_change=self._changed))
+        pl_cnt = len(self.playlists.data) if hasattr(self, "playlists") and isinstance(self.playlists.data, list) else 0
+        items.append(Text(text=T("pl_cfg") % pl_cnt, icon="msg_add", subtext=T("pl_cfg_sub"),
+                          create_sub_fragment=self._playlists_page))
+        items.append(Switch(key="others_" + name, text=T("others"), subtext=T("others_sub"),
+                            default=self.per_style("others"), on_change=self._changed))
+        note = T("note_common")
+        if style in (STYLE_SPOTIFY, STYLE_SOUNDCLOUD):
+            note += " " + T("note_dark")
+        items.append(Divider(text=note))
+        items.append(Switch(key="debug", text=T("debug"), subtext=T("debug_sub"), default=False, on_change=self._on_debug))
+        items.append(Text(text=T("log"), icon="msg_info", on_click=lambda v: self.send_log()))
+        return items
+
+    @_t("PlayerSkinsPlugin._on_debug")
+    def _on_debug(self, value):
+        _dbg_set_debug(value)
+
+    @_t("PlayerSkinsPlugin.open_md3")
+    def open_md3(self, *args):
+        try:
+            from org.telegram.messenger.browser import Browser
+            from client_utils import get_last_fragment
+            frag = get_last_fragment()
+            act = frag.getParentActivity() if frag is not None else None
+            if act is not None:
+                Browser.openUrl(act, MD3_URL)
+                return
+        except Exception:
+            log_exc("md3 link")
+        try:
+            from android.content import Intent
+            from android.net import Uri
+            intent = Intent(Intent.ACTION_VIEW, Uri.parse(MD3_URL))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ApplicationLoader.applicationContext.startActivity(intent)
+        except Exception:
+            log_exc("md3 link intent")
+            toast(T("md3_fail"), "show_error")
+
+    @_t("PlayerSkinsPlugin._style_changed")
+    def _style_changed(self, value):
+        self._rebuild_on("style", value)
+
+    @_t("PlayerSkinsPlugin._spotify_timer_changed")
+    def _spotify_timer_changed(self, value):
+        self._rebuild_on("timer_spotify", value)
+
+    @_t("PlayerSkinsPlugin._rebuild_on")
+    def _rebuild_on(self, key, value):
+        """Saves the value once more, this time asking exteraGram to rebuild the settings page."""
+        self._changed()
+
+        def rebuild():
+            try:
+                self.set_setting(key, value, reload_settings=True)
+            except Exception:
+                log_exc("rebuild settings")
+        ui(rebuild, 50)
+
+    @_t("PlayerSkinsPlugin._changed")
+    def _changed(self, *args):
+        try:
+            if self.ctrl is not None and not self.ctrl.closed:
+                toast(T("reopen"))
+        except Exception:
+            _dexc("PlayerSkinsPlugin._changed:L5319")
+            pass
+
+    @_t("PlayerSkinsPlugin.send_log")
+    def send_log(self):
+        def job():
+            try:
+                from client_utils import send_document
+                path = os.path.join(self.dir, "player_skins_log.txt")
+                _persist(True)
+                lines = [_dbg_report()]
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("\n".join(lines))
+                me = int(UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId())
+                send_document(me, path, caption=T("log_caption") % VERSION)
+                toast(T("log_sent"), "show_success")
+            except Exception:
+                log_exc("send log")
+                toast(T("log_fail"), "show_error")
+        _DThread(target=job, name="PlayerSkins-log", daemon=True).start()
+
+    @_t("PlayerSkinsPlugin._fonts_ready")
+    def _fonts_ready(self):
+        ctrl = self.ctrl
+        if ctrl is not None and not ctrl.closed and ctrl.active:
+            ctrl.apply_static()
+            ctrl.L.requestLayout()
+
+    @_t("PlayerSkinsPlugin.notify")
+    def notify(self, text):
+        ctrl = self.ctrl
+        if ctrl is not None and not ctrl.closed:
+            ui(lambda: ctrl.bulletin(text))
+        else:
+            toast(text)
+
+    @_t("PlayerSkinsPlugin.timer_changed")
+    def timer_changed(self):
+        ctrl = self.ctrl
+        if ctrl is not None and not ctrl.closed and ctrl.active:
+            ui(ctrl.skin.dynamic)
+
+    # ---- hooks
+    @_t("PlayerSkinsPlugin._hook")
+    def _hook(self, cls, name, before=None, after=None, sheet_only=True, layout=False):
+        try:
+            if before is not None:
+                self.hook_all_methods(cls, name, before=self._safe(before, name, sheet_only, layout))
+            else:
+                self.hook_all_methods(cls, name, after=self._safe(after, name, sheet_only, layout))
+            self.hooks_ok[name] = "ok"
+        except Exception as e:
+            self.hooks_ok[name] = "failed: %r" % (e,)
+            log_exc("hook " + name)
+
+    @_t("PlayerSkinsPlugin._install_hooks")
+    def _install_hooks(self):
+        sheet = find_class(SHEET)
+        layout = find_class(LAYOUT)
+        if sheet is None or layout is None:
+            self.hooks_ok["player"] = "class not found"
+            log("new player classes not found - nothing to style")
+            return
+        try:
+            self.hook_all_constructors(sheet, after=self._safe(self._on_created, "constructor", False, False))
+            self.hooks_ok["constructor"] = "ok"
+        except Exception as e:
+            self.hooks_ok["constructor"] = "failed: %r" % (e,)
+            log_exc("hook constructor")
+        self._hook(layout, "onLayout", after=lambda c, p: c.on_layout(), layout=True)
+        self._hook(sheet, "applyTransitions", after=lambda c, p: c.on_transitions())
+        self._hook(sheet, "applyColors", after=lambda c, p: c.on_colors(p.args[0]))
+        self._hook(sheet, "updateCoverColors", before=self._cover_colors)
+        self._hook(sheet, "onCoverBitmapLoaded", after=self._cover_loaded)
+        self._hook(sheet, "updateProgress", after=lambda c, p: c.refresh_progress())
+        self._hook(sheet, "bindMessage", after=lambda c, p: c.update_state())
+        self._hook(sheet, "updateOrderButtons", after=lambda c, p: c.update_state())
+        self._hook(sheet, "updateProfileState", after=lambda c, p: c.update_state())
+        self._hook(sheet, "setMode", after=lambda c, p: c.update_state())
+        self._hook(sheet, "updateHeader", after=lambda c, p: c.hide_stock_header())
+        self._hook(sheet, "updateRhythm", after=self._no_rhythm)
+        self._hook(sheet, "showMenu", before=self._menu_flag, sheet_only=False)
+        self._hook(layout, "onDetachedFromWindow", after=self._detached, layout=True)
+        options = find_class(ITEM_OPTIONS)
+        if options is not None:
+            self._hook(options, "show", before=self._menu_show, sheet_only=False)
+        self._hook_back()
+        self.touch_hooked = set()
+        try:
+            A.init()
+            self._hook_touch(jclass_obj(SHEET))
+        except Exception:
+            log_exc("sheet touch")
+        mini = find_class(MINI)
+        if mini is not None:
+            self._hook(mini, "updateColors", after=self._mini_colors, sheet_only=False)
+            self._hook(mini, "setSurfaceColor", before=self._mini_surface, sheet_only=False)
+            self._hook(mini, "drawProgress", before=self._mini_progress, sheet_only=False)
+        log("hooks: %s" % self.hooks_ok)
+
+    @_t("PlayerSkinsPlugin._hook_back")
+    def _hook_back(self):
+        """Back gesture and button: the player may inherit these methods, so the declaring class is hooked."""
+        try:
+            A.init()
+        except Exception:
+            log_exc("back init")
+            return
+        for name, boolean in (("onAttachedBackPressed", True), ("onBackPressed", False)):
+            owner = None
+            try:
+                k = jclass_obj(SHEET)
+                while k is not None and owner is None:
+                    if any(str(m.getName()) == name and len(m.getParameterTypes()) == 0 for m in k.getDeclaredMethods()):
+                        owner = str(k.getName())
+                    k = k.getSuperclass()
+            except Exception:
+                log_exc("find " + name)
+            cls = find_class(owner) if owner else None
+            if cls is None:
+                self.hooks_ok[name] = "not found"
+                continue
+            self._hook(cls, name, before=lambda c, p, b=boolean: self._back(c, p, b))
+
+    @_t("PlayerSkinsPlugin._hook_touch", True)
+    def _hook_touch(self, k):
+        """Hooks dispatchTouchEvent of the nearest app class in k's hierarchy declaring it, once per class."""
+        owner = declaring_class(k, "dispatchTouchEvent", 1)
+        if owner is None:
+            return False
+        hooked = getattr(self, "touch_hooked", None)
+        if hooked is None:
+            hooked = self.touch_hooked = set()
+        if owner in hooked:
+            return True
+        cls = find_class(owner)
+        if cls is None:
+            return False
+        self._hook(cls, "dispatchTouchEvent", before=self._touch, sheet_only=False)
+        state = self.hooks_ok.pop("dispatchTouchEvent", "?")
+        self.hooks_ok["touch " + owner.rsplit(".", 1)[-1]] = state
+        if state != "ok":
+            return False
+        hooked.add(owner)
+        return True
+
+    @_t("PlayerSkinsPlugin.touch_target", True)
+    def touch_target(self, layout, sheet):
+        """The lowest view around the player whose class can be hooked for touches (the sheet window is hooked too)."""
+        try:
+            top = get_private_field(sheet, "container")
+        except Exception:
+            _dexc("PlayerSkinsPlugin.touch_target:L5471")
+            top = None
+        view = layout
+        for _ in range(8):
+            if view is None:
+                return None
+            try:
+                if self._hook_touch(view.getClass()):
+                    return view
+            except Exception:
+                log_exc("touch target")
+            if top is not None and view.equals(top):
+                return None
+            try:
+                view = view.getParent()
+            except Exception:
+                _dexc("PlayerSkinsPlugin.touch_target:L5487")
+                return None
+        return None
+
+    @_t("PlayerSkinsPlugin._touch", True)
+    def _touch(self, param):
+        ctrl = self.ctrl
+        if ctrl is None or ctrl.closed or ctrl.gesture is None:
+            return
+        obj = param.thisObject
+        if not obj.equals(ctrl.sheet) and (ctrl.touch_view is None or not obj.equals(ctrl.touch_view)):
+            return
+        ev = param.args[0]
+        verdict = ctrl.gesture.feed(ev)
+        if verdict == "cancel":
+            ev.setAction(3)
+        elif verdict == "eat":
+            from java.lang import Boolean
+            param.setResult(Boolean.TRUE)
+
+    @_t("PlayerSkinsPlugin._back")
+    def _back(self, ctrl, param, boolean):
+        if not ctrl.active or not ctrl.skin.back_to_main or ctrl.mode() == 0:
+            return
+        ctrl.to_main()
+        if boolean:
+            from java.lang import Boolean
+            param.setResult(Boolean.TRUE)
+        else:
+            param.setResult(None)
+
+    @_t("PlayerSkinsPlugin._safe")
+    def _safe(self, fn, name, sheet_only=True, layout=False):
+        """Wraps a hook body: never lets an exception out, routes it to the controller of this sheet."""
+        def handler(param):
+            if _DEBUG["on"] and _dsample("hook " + name, 4, 5.0) and _dbudget():
+                _dlog("hook %s" % name)
+            try:
+                A.init()
+                if not sheet_only:
+                    fn(param)
+                    return
+                ctrl = self.ctrl
+                if ctrl is None or ctrl.closed:
+                    return
+                target = ctrl.L if layout else ctrl.sheet
+                if not target.equals(param.thisObject):
+                    return
+                fn(ctrl, param)
+            except Exception:
+                log_exc(name)
+                if sheet_only:
+                    self._failed()
+        return handler
+
+    @_t("PlayerSkinsPlugin._failed")
+    def _failed(self):
+        ctrl = self.ctrl
+        if ctrl is None or ctrl.closed:
+            return
+        ctrl.fails += 1
+        if ctrl.fails < 6:
+            return
+        log("too many errors - switching the skin off for this player window")
+        try:
+            ctrl.set_active(False)
+        except Exception:
+            log_exc("fallback")
+        ctrl.close()
+
+    @_t("PlayerSkinsPlugin._on_created")
+    def _on_created(self, param):
+        self._attach(param.thisObject)
+
+    @_t("PlayerSkinsPlugin._attach_existing")
+    def _attach_existing(self):
+        try:
+            A.init()
+            sheet = jfield(SHEET, "instance").get(None)
+            if sheet is not None and self.ctrl is None and not as_bool(sheet.isDismissed()):
+                self._attach(sheet)
+                if self.ctrl is not None:
+                    self.ctrl.L.requestLayout()
+        except Exception:
+            log_exc("attach existing")
+
+    @_t("PlayerSkinsPlugin._attach")
+    def _attach(self, sheet):
+        style = self.style()
+        if style not in SKIN_STYLES:
+            return
+        old = self.ctrl
+        if old is not None:
+            if not old.closed and old.sheet.equals(sheet):
+                return
+            old.close()
+        self.ctrl = None
+        try:
+            self.ctrl = Ctrl(self, sheet, style)
+            log("attached: %s, dark=%s" % (STYLE_NAMES[style], self.ctrl.dark))
+        except Exception:
+            self.ctrl = None
+            log_exc("attach")
+
+    @_t("PlayerSkinsPlugin._cover_colors")
+    def _cover_colors(self, ctrl, param):
+        if not ctrl.active:
+            return
+        ctrl.refresh_colors(as_bool(param.args[0]))
+        param.setResult(None)
+
+    @_t("PlayerSkinsPlugin._cover_loaded")
+    def _cover_loaded(self, ctrl, param):
+        if not ctrl.active:
+            return
+        mo, receiver = param.args[0], param.args[1]
+        if mo is None or receiver is None:
+            return
+        ctrl.cover_loaded(mo, receiver)
+
+    @_t("PlayerSkinsPlugin._no_rhythm")
+    def _no_rhythm(self, ctrl, param):
+        if not ctrl.active or ctrl.rhythm is None:
+            return
+        ctrl.rhythm.setActive(False)
+        ctrl.rhythm.setAnimating(False)
+        try:
+            find_class(PKG + ".rhythm.RhythmTap").setEnabled(False)
+        except Exception:
+            _dexc("PlayerSkinsPlugin._no_rhythm:L5616")
+            pass
+
+    @_t("PlayerSkinsPlugin._menu_flag")
+    def _menu_flag(self, param):
+        self.menu_for = param.thisObject
+
+    @_t("PlayerSkinsPlugin._menu_show")
+    def _menu_show(self, param):
+        sheet = self.menu_for
+        if sheet is None:
+            return
+        opts = param.thisObject
+        scrim = jfield(ITEM_OPTIONS, "scrimView").get(opts)
+        more = jfield(SHEET, "moreButton").get(sheet)
+        if scrim is None or more is None or not scrim.equals(more):
+            return
+        self.menu_for = None
+        ctrl = self.ctrl
+        if ctrl is not None and (ctrl.closed or not ctrl.active or not ctrl.sheet.equals(sheet)):
+            ctrl = None
+        kinds = list(ctrl.skin.menu_items) if ctrl is not None else []
+        if ctrl is not None and "dislike" not in ctrl.btn:
+            wave = self.mywave()
+            if wave is not None and getattr(wave, "active", False):
+                kinds.insert(0, "dislike")
+        timer = self.timer_enabled() or self.timer.active()
+        if not kinds and not timer:
+            return
+        opts.addGap()
+        icons = {"playlist": ("msg_add",), "speed": ("msg_speed_normal",), "order": ("player_new_shuffle",),
+                 "lyrics": ("formatting_quote",), "dislike": ("msg_block", "msg_cancel")}
+        for kind in kinds:
+            def run(kind=kind):
+                try:
+                    opts.dismiss()
+                except Exception:
+                    _dexc("PlayerSkinsPlugin._menu_show.run:L5653")
+                    pass
+                ui(lambda: ctrl.menu_action(kind), 120)
+            opts.add(res_id(*icons[kind]), T(kind), JRunnable(run))
+        if timer:
+            icon = res_id("msg_autodelete", "msg_timer", "msg_mute_period")
+            rest = self.timer.remaining()
+
+            def open_timer():
+                try:
+                    opts.dismiss()
+                except Exception:
+                    _dexc("PlayerSkinsPlugin._menu_show.open_timer:L5665")
+                    pass
+                ui(lambda: self.timer_menu(sheet, more), 150)
+            if rest:
+                opts.add(icon, T("timer"), rest, JRunnable(open_timer))
+            else:
+                opts.add(icon, T("timer"), JRunnable(open_timer))
+
+    @_t("PlayerSkinsPlugin.timer_menu")
+    def timer_menu(self, sheet, anchor):
+        """Sleep timer choices in a menu of their own next to ⋮: a swipeback submenu's Back did not work there."""
+        try:
+            if as_bool(sheet.isDismissed()):
+                return
+            menu = call(sheet, SHEET, "makeMenu", anchor, False, True)
+            self.fill_timer_menu(menu, menu.dismiss)
+            menu.setGravity(5)
+            menu.show()
+        except Exception:
+            log_exc("timer menu")
+
+    @_t("PlayerSkinsPlugin.fill_timer_menu")
+    def fill_timer_menu(self, opts, close):
+        t = self.timer
+
+        def choose(minutes):
+            try:
+                close()
+            except Exception:
+                _dexc("PlayerSkinsPlugin.fill_timer_menu.choose:L5694")
+                pass
+            t.set(minutes)
+        if t.active():
+            opts.add(0, T("timer_off"), t.remaining(), JRunnable(lambda: choose(0)))
+        for m in SleepTimer.MINUTES:
+            opts.add(0, SleepTimer.label(m), JRunnable(lambda m=m: choose(m)))
+        opts.add(0, T("timer_track"), JRunnable(lambda: choose(-1)))
+
+    @_t("PlayerSkinsPlugin._detached")
+    def _detached(self, ctrl, param):
+        if as_bool(ctrl.sheet.isDismissed()):
+            ctrl.close()
+            self.ctrl = None
+            log("detached")
+
+    # ---- playlists
+    @_t("PlayerSkinsPlugin._playlists_page")
+    def _playlists_page(self):
+        pls = self.playlists.data if isinstance(self.playlists.data, list) else []
+        rows = [
+            Header(text=T("pl_cfg") % len(pls)),
+            Text(text=T("pl_new"), icon="msg_add", accent=True, subtext=T("pl_new_sub"),
+                 on_click=lambda v: ui(lambda: self.show_channel_picker(self._settings_activity(), on_added=self._refresh_settings))),
+        ]
+        if not pls:
+            rows.append(Text(text=T("pl_empty")))
+            return rows
+        for pl in pls:
+            did = int(pl.get("did", 0))
+            title = str(pl.get("title") or did)
+            cnt = len(pl.get("tracks") or {})
+            sub = (T("pl_tracks") % cnt) + " · " + T("pl_tap_remove")
+            rows.append(Text(
+                text=title,
+                subtext=sub,
+                icon="msg_channel",
+                on_click=lambda v, did=did, title=title: self._remove_playlist(did, title),
+            ))
+        return rows
+
+    def _settings_activity(self):
+        try:
+            from client_utils import get_last_fragment
+            frag = get_last_fragment()
+            return frag.getParentActivity() if frag is not None else ApplicationLoader.applicationContext
+        except Exception:
+            return ApplicationLoader.applicationContext
+
+    def _refresh_settings(self):
+        try:
+            from client_utils import get_last_fragment
+            frag = get_last_fragment()
+            if frag is not None and hasattr(frag, "rebuildAllFragments"):
+                frag.rebuildAllFragments(True)
+        except Exception:
+            pass
+
+    def _remove_playlist(self, did, title):
+        if isinstance(self.playlists.data, list):
+            self.playlists.data = [p for p in self.playlists.data if int(p.get("did", 0)) != int(did)]
+            self.playlists.save_async()
+        toast(T("pl_removed") % title)
+        self._refresh_settings()
+
+    @_t("PlayerSkinsPlugin.list_user_channels")
+    def list_user_channels(self):
+        out = []
+        seen = set()
+        try:
+            from org.telegram.messenger import MessagesController, ChatObject
+            acc = UserConfig.selectedAccount
+            mc = MessagesController.getInstance(acc)
+            dialogs = mc.getAllDialogs()
+            n = int(dialogs.size()) if dialogs is not None else 0
+            for i in range(n):
+                d = dialogs.get(i)
+                did = int(d.id)
+                if did >= 0 or did in seen:
+                    continue
+                chat = mc.getChat(A.Long.valueOf(-did))
+                if chat is None or not ChatObject.isChannel(chat):
+                    continue
+                try:
+                    if not ChatObject.canPost(chat):
+                        continue
+                except Exception:
+                    pass
+                seen.add(did)
+                out.append((did, str(chat.title or did)))
+        except Exception:
+            log_exc("list_user_channels")
+        out.sort(key=lambda x: x[1].lower())
+        return out
+
+    @_t("PlayerSkinsPlugin.show_channel_picker")
+    def show_channel_picker(self, act, on_added=None):
+        channels = self.list_user_channels()
+        if not channels:
+            toast(T("pl_no_channels"))
+            return
+        try:
+            from org.telegram.ui.ActionBar import AlertDialog
+            b = AlertDialog.Builder(act)
+            b.setTitle(T("pl_pick_title"))
+            labels = [title for _, title in channels]
+
+            class _ItemClick(dynamic_proxy(find_class("android.content.DialogInterface$OnClickListener"))):
+                def __init__(self, fn):
+                    super().__init__()
+                    self.fn = fn
+                def onClick(self, dialog, which):
+                    self.fn(int(which))
+                    try:
+                        dialog.dismiss()
+                    except Exception:
+                        pass
+
+            def pick(idx):
+                did, title = channels[idx]
+                if not isinstance(self.playlists.data, list):
+                    self.playlists.data = []
+                if any(int(p.get("did", 0)) == did for p in self.playlists.data):
+                    toast(T("pl_exists"))
+                    return
+                self.playlists.data.append({"did": did, "title": title, "tracks": {}})
+                self.playlists.save_async()
+                if on_added is not None:
+                    ui(on_added)
+
+            b.setItems(labels, _ItemClick(pick))
+            b.setNegativeButton(T("close"), dialog_button(lambda: None))
+            b.show()
+        except Exception:
+            log_exc("channel picker")
+
+    @_t("PlayerSkinsPlugin._send_track_copy")
+    def _send_track_copy(self, ctrl, mo, did):
+        acc = UserConfig.selectedAccount
+        try:
+            from org.telegram.messenger import SendMessagesHelper
+            smh = SendMessagesHelper.getInstance(acc)
+            doc = mo.getDocument()
+            if doc is not None and hasattr(SendMessagesHelper, "SendMessageParams"):
+                try:
+                    params = SendMessagesHelper.SendMessageParams.of(
+                        doc, None, jlong(did), None, None, None, None, None, jint(0), False, jint(0)
+                    )
+                    smh.sendMessage(params)
+                    return True
+                except Exception:
+                    pass
+            try:
+                from java.util import ArrayList
+                arr = ArrayList()
+                arr.add(mo)
+                smh.forwardMessages(arr, jlong(did), True, False, jint(0), jint(0))
+                return True
+            except Exception:
+                pass
+        except Exception:
+            log_exc("send_track_copy")
+        if ctrl.actions is not None:
+            ctrl.actions.forwardTo(mo, jlong(did), False)
+            return True
+        return False
+
+    @_t("PlayerSkinsPlugin.add_to_playlist")
+    def add_to_playlist(self, ctrl, pl):
+        mo, key = self.track_key()
+        if mo is None or key is None:
+            return False
+        if ctrl.noforwards():
+            ctrl.bulletin(T("protected"))
+            return False
+        did = int(pl.get("did", 0))
+        title = str(pl.get("title") or did)
+        tracks = pl.setdefault("tracks", {})
+        if key in tracks:
+            ctrl.bulletin(T("pl_already") % title)
+            return True
+        try:
+            if not self._send_track_copy(ctrl, mo, did):
+                return False
+            tracks[key] = int(time.time())
+            self.playlists.save_async()
+            ctrl.bulletin(T("pl_added") % title)
+            return True
+        except Exception:
+            log_exc("add to playlist")
+            return False
+
+    @_t("PlayerSkinsPlugin.show_playlist_sheet")
+    def show_playlist_sheet(self, ctrl):
+        mo, key = self.track_key()
+        if mo is None:
+            return
+        act = ctrl.activity()
+        style = self.style()
+        pal = ctrl.pal or {}
+        is_ya = (style == STYLE_YANDEX)
+        is_sc = (style == STYLE_SOUNDCLOUD)
+        is_dark = bool(pal.get("dark", True)) if is_ya else True
+        bg_col = pal.get("surface", rgb(0x1C1C1E)) if is_ya else (rgb(0x121212) if is_sc else rgb(0x181818))
+        fg_col = pal.get("text", WHITE) if is_ya else WHITE
+        sub_col = pal.get("text2", with_alpha(fg_col, 0.65)) if is_ya else with_alpha(WHITE, 0.65)
+        box_col = (rgb(0x2C2C2E) if is_dark else rgb(0xEFEFF4)) if is_ya else rgb(0x282828)
+        accent_col = rgb(0xFFCC00) if is_ya else (rgb(0xFF5500) if is_sc else rgb(0x1ED760))
+        fav_col = rgb(0xFF4E33) if is_ya else (rgb(0xFF5500) if is_sc else rgb(0x5E4AE3))
+        fav_title = T("pl_ya_fav") if is_ya else T("pl_liked")
+        new_title = T("pl_ya_new") if is_ya else (T("pl_sc_new") if is_sc else T("pl_new"))
+        try:
+            from org.telegram.ui.ActionBar import BottomSheet
+            from android.widget import ScrollView
+            sheet = BottomSheet(act, False)
+            root = A.LinearLayout(act)
+            root.setOrientation(1)
+            root.setPadding(0, P(10), 0, P(18))
+            root.setBackground(round_bg(bg_col, radii=[P(18), P(18), P(18), P(18), 0, 0, 0, 0]))
+
+            handle_wrap = A.FrameLayout(act)
+            handle = A.View(act)
+            handle.setBackground(round_bg(with_alpha(fg_col, 0.25), radius=P(2)))
+            handle_wrap.addView(handle, flp(P(36), P(4), 17))
+            root.addView(handle_wrap, A.LinearLayout.LayoutParams(-1, P(14)))
+
+            def open_new_pl():
+                sheet.dismiss()
+                ui(lambda: self.show_channel_picker(act, on_added=lambda: self.show_playlist_sheet(ctrl)), 150)
+
+            if is_ya:
+                htitle = A.TextView(act)
+                htitle.setText(T("pl_ya_title"))
+                htitle.setTextSize(SP, F(20))
+                htitle.setTypeface(ctrl.font(700))
+                htitle.setTextColor(jint(fg_col))
+                htitle.setGravity(17)
+                htitle.setPadding(P(20), P(8), P(20), P(12))
+                root.addView(htitle, A.LinearLayout.LayoutParams(-1, -2))
+            elif is_sc:
+                hdr = A.LinearLayout(act)
+                hdr.setOrientation(0)
+                hdr.setGravity(21)
+                hdr.setPadding(P(20), P(6), P(16), P(10))
+                done_btn = A.TextView(act)
+                done_btn.setText(T("pl_done"))
+                done_btn.setTextSize(SP, F(13))
+                done_btn.setTypeface(ctrl.font(700))
+                done_btn.setTextColor(jint(BLACK))
+                done_btn.setPadding(P(16), P(7), P(16), P(7))
+                done_btn.setBackground(round_bg(WHITE, radius=P(16)))
+                done_btn.setOnClickListener(on_click(lambda: sheet.dismiss()))
+                hdr.addView(done_btn, A.LinearLayout.LayoutParams(-2, -2))
+                root.addView(hdr, A.LinearLayout.LayoutParams(-1, -2))
+            else:
+                hdr = A.LinearLayout(act)
+                hdr.setOrientation(0)
+                hdr.setGravity(16)
+                hdr.setPadding(P(20), P(8), P(16), P(12))
+                htitle = A.TextView(act)
+                htitle.setText(T("pl_title"))
+                htitle.setTextSize(SP, F(19))
+                htitle.setTypeface(ctrl.font(700))
+                htitle.setTextColor(jint(WHITE))
+                hdr.addView(htitle, A.LinearLayout.LayoutParams(0, -2, F(1.0)))
+                new_btn = A.TextView(act)
+                new_btn.setText(T("pl_new"))
+                new_btn.setTextSize(SP, F(13.5))
+                new_btn.setTypeface(ctrl.font(700))
+                new_btn.setTextColor(jint(accent_col))
+                new_btn.setPadding(P(8), P(6), P(4), P(6))
+                new_btn.setOnClickListener(on_click(open_new_pl))
+                hdr.addView(new_btn, A.LinearLayout.LayoutParams(-2, -2))
+                root.addView(hdr, A.LinearLayout.LayoutParams(-1, -2))
+
+            sv = ScrollView(act)
+            sv.setVerticalScrollBarEnabled(False)
+            lst = A.LinearLayout(act)
+            lst.setOrientation(1)
+            sv.addView(lst, flp(-1, -2))
+            root.addView(sv, A.LinearLayout.LayoutParams(-1, -2))
+
+            def make_row(icon_name, icon_bg, icon_tint, title_txt, sub_txt, checked, on_tap):
+                row = A.LinearLayout(act)
+                row.setOrientation(0)
+                row.setGravity(16)
+                row.setPadding(P(20), P(9), P(20), P(9))
+
+                box = A.FrameLayout(act)
+                box.setBackground(round_bg(icon_bg, radius=P(8 if is_ya else 6)))
+                iv = A.ImageView(act)
+                iv.setScaleType(A.ImageView.ScaleType.CENTER)
+                iv.setImageBitmap(icon_bitmap(icon_name, P(22), icon_tint))
+                box.addView(iv, flp(P(46), P(46), 17))
+                row.addView(box, A.LinearLayout.LayoutParams(P(46), P(46)))
+
+                col = A.LinearLayout(act)
+                col.setOrientation(1)
+                col.setPadding(P(14), 0, P(12), 0)
+                t1 = A.TextView(act)
+                t1.setText(title_txt)
+                t1.setTextSize(SP, F(15.5))
+                t1.setTypeface(ctrl.font(600 if is_ya else 700))
+                t1.setTextColor(jint(fg_col))
+                t1.setSingleLine(True)
+                col.addView(t1, A.LinearLayout.LayoutParams(-1, -2))
+                t2 = None
+                if sub_txt is not None:
+                    t2 = A.TextView(act)
+                    t2.setText(sub_txt)
+                    t2.setTextSize(SP, F(12.5))
+                    t2.setTypeface(ctrl.font(400))
+                    t2.setTextColor(jint(sub_col))
+                    t2.setSingleLine(True)
+                    col.addView(t2, A.LinearLayout.LayoutParams(-1, -2))
+                row.addView(col, A.LinearLayout.LayoutParams(0, -2, F(1.0)))
+
+                mark = A.ImageView(act)
+                mark.setScaleType(A.ImageView.ScaleType.CENTER)
+                def set_checked(is_on):
+                    if is_on is None:
+                        mark.setVisibility(GONE)
+                        return
+                    mark.setVisibility(VISIBLE)
+                    if is_on:
+                        mark.setImageBitmap(icon_bitmap("check_circle", P(26), accent_col))
+                    else:
+                        mark.setImageBitmap(icon_bitmap("plus_circle" if not is_ya else "plus_circle", P(26), with_alpha(fg_col, 0.7)))
+                set_checked(checked)
+                row.addView(mark, A.LinearLayout.LayoutParams(P(32), P(32)))
+                row.setOnClickListener(on_click(lambda: on_tap(set_checked, t2)))
+                return row
+
+            def on_liked_tap(set_checked, sub_tv):
+                self.toggle_like(ctrl)
+                ui(ctrl.update_state, 50)
+                now_liked = self.is_liked()
+                set_checked(now_liked)
+                if sub_tv is not None:
+                    sub_tv.setText(T("pl_liked_sub_on") if now_liked else T("pl_liked_sub_off"))
+
+            def add_new_row():
+                lst.addView(make_row(
+                    "plus_circle", box_col, fg_col, new_title,
+                    None if (is_ya or is_sc) else T("pl_new_sub"),
+                    None, lambda sc, st: open_new_pl()
+                ))
+
+            if is_ya or is_sc:
+                add_new_row()
+
+            liked_now = self.is_liked()
+            lst.addView(make_row(
+                "heart", fav_col, WHITE, fav_title,
+                None if (is_ya or is_sc) else (T("pl_liked_sub_on") if liked_now else T("pl_liked_sub_off")),
+                liked_now, on_liked_tap
+            ))
+
+            pls = self.playlists.data if isinstance(self.playlists.data, list) else []
+            for pl in pls:
+                tracks = pl.get("tracks") or {}
+                in_pl = key in tracks
+                def on_pl_tap(set_checked, sub_tv, pl=pl):
+                    if self.add_to_playlist(ctrl, pl):
+                        set_checked(True)
+                        if sub_tv is not None:
+                            sub_tv.setText(T("pl_tracks") % len(pl.get("tracks") or {}))
+                lst.addView(make_row(
+                    "queue", box_col, fg_col, str(pl.get("title") or pl.get("did")),
+                    None if is_ya else (T("pl_tracks") % len(tracks)),
+                    in_pl, on_pl_tap
+                ))
+
+            if not (is_ya or is_sc):
+                add_new_row()
+
+            sheet.setCustomView(root)
+            sheet.show()
+        except Exception:
+            log_exc("playlist sheet")
+
+    # ---- likes
+    @_t("PlayerSkinsPlugin.mywave")
+    def mywave(self):
+        """The running My Wave plugin instance, if that plugin is installed and enabled."""
+        try:
+            inst = self.mywave_inst
+            if inst is not None:
+                ev = getattr(inst, "_stop_ev", None)
+                if ev is not None and not ev.is_set():
+                    return inst
+                self.mywave_inst = None
+            now = time.time()
+            if now - self.mywave_miss_at < 5.0:
+                return None
+            self.mywave_miss_at = now
+            module = sys.modules.get("my_wave")
+            if module is None:
+                for mod in list(sys.modules.values()):
+                    if getattr(mod, "__id__", None) == "my_wave":
+                        module = mod
+                        break
+            cls = getattr(module, "MyWavePlugin", None) if module is not None else None
+            if cls is None:
+                return None
+            if now - self.mywave_gc_at < 30.0:
+                return None
+            self.mywave_gc_at = now
+            import gc
+            for obj in gc.get_referrers(cls):
+                if type(obj) is cls and hasattr(obj, "profile") and hasattr(obj, "action_like"):
+                    ev = getattr(obj, "_stop_ev", None)
+                    if ev is not None and not ev.is_set():
+                        self.mywave_inst = obj
+                        self.mywave_mod = module
+                        self.mywave_gc_at = 0.0
+                        return obj
+        except Exception:
+            log_exc("mywave lookup")
+        return None
+
+    @_t("PlayerSkinsPlugin.track_key")
+    def track_key(self):
+        mo = playing()
+        if mo is None:
+            return None, None
+        title = str(mo.getMusicTitle() or "")
+        artist = str(mo.getMusicAuthor() or "")
+        return mo, (artist.strip().lower() + "|" + title.strip().lower())
+
+    @_t("PlayerSkinsPlugin.is_liked")
+    def is_liked(self):
+        try:
+            mo, key = self.track_key()
+            if mo is None:
+                return False
+            wave = self.mywave()
+            if wave is not None:
+                module = getattr(self, "mywave_mod", None) or sys.modules.get(type(wave).__module__)
+                tk = module.track_key(str(mo.getMusicAuthor() or ""), str(mo.getMusicTitle() or ""))
+                return bool(wave.profile.is_liked(tk))
+            return key in self.likes.data
+        except Exception:
+            log_exc("is_liked")
+            return False
+
+    @_t("PlayerSkinsPlugin.is_saved")
+    def is_saved(self):
+        _, key = self.track_key()
+        return key is not None and key in self.saved.data
+
+    @_t("PlayerSkinsPlugin.mark_saved")
+    def mark_saved(self):
+        _, key = self.track_key()
+        if key is not None:
+            self.saved.data[key] = int(time.time())
+            self.saved.save_async()
+
+    @_t("PlayerSkinsPlugin.toggle_like")
+    def toggle_like(self, ctrl):
+        mo, key = self.track_key()
+        if mo is None:
+            return
+        wave = self.mywave()
+        if wave is not None:
+            wave.action_like()
+            return
+        if key in self.likes.data:
+            del self.likes.data[key]
+            ctrl.bulletin(T("unliked"))
+        else:
+            self.likes.data[key] = int(time.time())
+            saved = False
+            try:
+                if ctrl.actions is not None and not ctrl.noforwards():
+                    me = int(UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId())
+                    ctrl.actions.forwardTo(mo, jlong(me), False)
+                    saved = True
+            except Exception:
+                log_exc("save to saved messages")
+            ctrl.bulletin(T("saved") if saved else T("liked"))
+        self.likes.save_async()
+
+    @_t("PlayerSkinsPlugin.dislike")
+    def dislike(self, ctrl):
+        wave = self.mywave()
+        if wave is not None:
+            wave.action_dislike()
+        else:
+            ctrl.bulletin(T("no_wave"))
+
+    # ---- waveform
+    @_t("PlayerSkinsPlugin.request_wave")
+    def request_wave(self, ctrl, mo):
+        try:
+            title = str(mo.getMusicTitle() or "")
+            artist = str(mo.getMusicAuthor() or "")
+            key = "%s|%s|%d|%d" % (artist, title, int(float(mo.getDuration())), WAVE_BINS)
+            cached = self.waves.data.get(key)
+            if cached:
+                ctrl.wave.set_wave([v / 100.0 for v in cached])
+                return
+            ctrl.wave.set_wave(fake_wave(key))
+            if not bool(self.get_setting("real_wave", True)) or key in self.wave_jobs:
+                return
+            path = None
+            f = find_class(PKG + ".PlayerActions").getLocalFile(mo)
+            if f is not None and bool(f.exists()) and int(f.length()) > 0:
+                size = int(mo.getSize())
+                if size <= 0 or int(f.length()) >= size:
+                    path = str(f.getAbsolutePath())
+            if path is None:
+                return
+            self.wave_jobs.add(key)
+            track_id = ctrl.track_id
+            _DThread(target=self._wave_job, args=(key, path, track_id), name="PlayerSkins-wave", daemon=True).start()
+        except Exception:
+            log_exc("request wave")
+
+    @_t("PlayerSkinsPlugin._wave_job")
+    def _wave_job(self, key, path, track_id):
+        try:
+            started = time.time()
+            vals = decode_wave(path)
+            self.waves.data[key] = [int(v * 100) for v in vals]
+            if len(self.waves.data) > 300:
+                for old in list(self.waves.data.keys())[:60]:
+                    self.waves.data.pop(old, None)
+            self.waves.save()
+            log("waveform ready in %.1fs" % (time.time() - started))
+
+            def apply():
+                ctrl = self.ctrl
+                if ctrl is not None and not ctrl.closed and ctrl.track_id == track_id and ctrl.wave is not None:
+                    ctrl.wave.set_wave(vals)
+            ui(apply)
+        except Exception:
+            log_exc("wave decode")
+        finally:
+            self.wave_jobs.discard(key)
+
+    # ---- mini player
+    @_t("PlayerSkinsPlugin.mini_on")
+    def mini_on(self):
+        return self.style() in SKIN_STYLES and self.per_style("mini")
+
+    @_t("PlayerSkinsPlugin.mini_palette")
+    def mini_palette(self, helper):
+        A.init()
+        style = self.style()
+        stats = None
+        try:
+            mo = get_private_field(helper, "boundMessage")
+            if mo is not None:
+                stats = self.stats.get(msg_key(mo))
+                if stats is None:
+                    cover = get_private_field(helper, "coverView")
+                    receiver = cover.getCurrentReceiver() if cover is not None else None
+                    bmp = receiver.getBitmap() if receiver is not None else None
+                    if bmp is not None and not as_bool(bmp.isRecycled()):
+                        stats = cover_stats(bmp)
+                        self.stats[msg_key(mo)] = stats
+        except Exception:
+            log_exc("mini stats")
+        skin = make_skin(style, None)
+        dark = True if skin.always_dark else self.is_dark()
+        pal = skin.palette(stats, dark)
+        if style == STYLE_SPOTIFY:
+            surface = mix(pal["card"], BLACK, 0.25)
+            line = WHITE
+        elif style == STYLE_SOUNDCLOUD:
+            surface = rgb(0x1A1A1A)
+            line = pal["accent"]
+        else:
+            surface = pal["background"]
+            line = pal["fill"]
+        return {"surface": surface, "title": pal["text"], "sub": pal["text2"], "icon": pal.get("icon_main", pal["icon"]),
+                "line": line, "track": pal["track"], "style": style}
+
+    @_t("PlayerSkinsPlugin._mini_colors")
+    def _mini_colors(self, param):
+        if not self.mini_on():
+            return
+        helper = param.thisObject
+        if not bool(jfield(MINI, "active").getBoolean(helper)):
+            return
+        pal = self.mini_palette(helper)
+        skin_key = make_skin(pal["style"], None).FONT
+        for field, color, weight in (("titleView", pal["title"], 700), ("subtitleView", pal["sub"], 400)):
+            sw = get_private_field(helper, field)
+            if sw is None:
+                continue
+            tf = self.fonts.get(skin_key, weight, self.fonts_enabled())
+            for tv in (sw.getTextView(), sw.getNextTextView()):
+                if tv is not None:
+                    tv.setTextColor(jint(color))
+                    tv.setTypeface(tf)
+        flt = color_filter(pal["icon"])
+        for field in ("prevButton", "nextIcon", "closeIcon"):
+            view = get_private_field(helper, field)
+            if view is not None:
+                view.setColorFilter(flt)
+        ppd = get_private_field(helper, "playPauseDrawable")
+        if ppd is not None:
+            ppd.setColor(jint(pal["icon"]))
+        for field in ("prevBackground", "playBackground", "nextBackground"):
+            d = get_private_field(helper, field)
+            if d is not None:
+                d.setColors(jint(pal["icon"]), 0)
+        surface = get_private_field(helper, "surfaceView")
+        if surface is not None:
+            surface.setBackgroundColor(jint(pal["surface"]))
+        host = get_private_field(helper, "host")
+        if host is not None:
+            host.invalidate()
+
+    @_t("PlayerSkinsPlugin._mini_surface")
+    def _mini_surface(self, param):
+        if not self.mini_on():
+            return
+        helper = param.thisObject
+        if not bool(jfield(MINI, "active").getBoolean(helper)):
+            return
+        # The arguments of the original call are never changed: a Python int would reach Java as a Long
+        # and crash the app. The method is done here instead and the original is skipped.
+        color = self.mini_palette(helper)["surface"]
+        jfield(MINI, "surfaceColor").setInt(helper, jint(color))
+        view = get_private_field(helper, "surfaceView")
+        if view is not None:
+            view.setBackgroundColor(jint(color))
+        param.setResult(None)
+
+    @_t("PlayerSkinsPlugin._mini_progress", True)
+    def _mini_progress(self, param):
+        """Replaces the wavy ring around the play button with a thin line along the bottom edge."""
+        if not self.mini_on():
+            return
+        helper = param.thisObject
+        canvas, mo = param.args[0], param.args[1]
+        host = get_private_field(helper, "host")
+        if host is None or canvas is None:
+            return
+        pal = self.mini_palette(helper)
+        if self.mini_paint is None:
+            self.mini_paint = A.Paint(1)
+        paint = self.mini_paint
+        w, h = int(host.getWidth()), int(host.getHeight())
+        progress = clamp01(float(mo.audioProgress)) if mo is not None else 0.0
+        inset, line = P(10), max(2, P(2))
+        top = h - line - P(2)
+        paint.setColor(jint(pal["track"]))
+        canvas.drawRect(F(inset), F(top), F(w - inset), F(top + line), paint)
+        paint.setColor(jint(pal["line"]))
+        canvas.drawRect(F(inset), F(top), F(inset + (w - 2 * inset) * progress), F(top + line), paint)
+        if not bool(MediaController.getInstance().isMessagePaused()):
+            host.postInvalidateDelayed(jlong(300))
+        param.setResult(None)
