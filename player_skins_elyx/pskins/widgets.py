@@ -403,6 +403,7 @@ class StreakView:
         self.fill = A.View(ctx)
         self.fill.setBackground(self.bar_fill)
         self.fill.setPivotX(F(0.0))
+        self.fill.setScaleX(F(0.0))
         bar.addView(self.fill, flp(-1, -1))
         self.bar = bar
         if compact:
@@ -448,24 +449,52 @@ class StreakView:
             ctrl.txt_spec[key] = spec
 
     # ---- data from My Wave
-    @staticmethod
-    def read(wave):
-        """(n, best, tier, tier name, next tier name or None, progress 0..1) or None."""
+    FALLBACK_TIERS = ((0, "Штиль", "Calm"), (7, "Рябь", "Ripple"), (30, "Прибой", "Surf"), (50, "Волна", "Wave"),
+                      (100, "Шторм", "Storm"), (200, "Цунами", "Tsunami"))
+
+    def _module(self, wave):
+        """My Wave's module. It renames itself (__name__ is its display name), so type(wave).__module__ does
+        not lead to sys.modules; the plugin keeps the module it found the instance in."""
+        import sys as _sys
+        mod = getattr(self.c.p, "mywave_mod", None)
+        if mod is not None and hasattr(mod, "STREAK_TIERS"):
+            return mod
+        for cand in (_sys.modules.get("my_wave"), _sys.modules.get(type(wave).__module__)):
+            if cand is not None and hasattr(cand, "STREAK_TIERS"):
+                return cand
+        for cand in list(_sys.modules.values()):
+            if getattr(cand, "__id__", None) == "my_wave" and hasattr(cand, "STREAK_TIERS"):
+                return cand
+        return None
+
+    def read(self, wave):
+        """(n, best, tier, tier name, (next name, left) or None, progress 0..1) or None."""
         try:
-            import sys as _sys
-            mod = _sys.modules.get(type(wave).__module__)
-            tiers = getattr(mod, "STREAK_TIERS")
             n, best = wave.profile.streak()
             n, best = int(n), int(best)
-            tier = max(i for i, row in enumerate(tiers) if n >= row[0])
-            name = str(mod.tier_name(tier))
-            if tier + 1 < len(tiers):
-                low, high = tiers[tier][0], tiers[tier + 1][0]
-                return n, best, tier, name, (str(mod.tier_name(tier + 1)), high - n), (n - low) / float(max(1, high - low))
-            return n, best, tier, name, None, 1.0
         except Exception:
             log_exc("streak read")
             return None
+        mod = self._module(wave)
+        tiers = getattr(mod, "STREAK_TIERS", None) if mod is not None else None
+        if tiers:
+            lows = [int(row[0]) for row in tiers]
+
+            def tname(i):
+                try:
+                    return str(mod.tier_name(i))
+                except Exception:
+                    return str(tiers[i][1])
+        else:
+            lows = [row[0] for row in self.FALLBACK_TIERS]
+
+            def tname(i):
+                return self.FALLBACK_TIERS[i][1 if is_ru() else 2]
+        tier = max(i for i, low in enumerate(lows) if n >= low)
+        if tier + 1 < len(lows):
+            low, high = lows[tier], lows[tier + 1]
+            return n, best, tier, tname(tier), (tname(tier + 1), high - n), (n - low) / float(max(1, high - low))
+        return n, best, tier, tname(tier), None, 1.0
 
     # ---- look
     @_t("StreakView.colors")
