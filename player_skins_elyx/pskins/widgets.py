@@ -365,6 +365,11 @@ class StreakView:
         self.progress = 0.0
         self.pal_key = None
         self.inverted = False
+        self.abyss = False
+        self.deep = None
+        self.deep_anims = []
+        self.running = False
+        self.visible = False
         ctx = ctrl.ctx
         box = A.FrameLayout(ctx)
         self.bg = A.GradientDrawable()
@@ -499,6 +504,11 @@ class StreakView:
     # ---- look
     @_t("StreakView.colors")
     def colors(self, pal, force=False):
+        if self.abyss:
+            if self.pal_key != "abyss" or force:
+                self.pal_key = "abyss"
+                self._abyss_colors()
+            return
         if pal is None:
             return
         inv = self.inverted
@@ -521,6 +531,10 @@ class StreakView:
             self.emblem.setColorFilter(color_filter(acc))
             self.bar_bg.setColor(jint(with_alpha(ink, 0.14)))
             self.bar_fill.setColor(jint(acc))
+        self.bg.setStroke(0, jint(0))
+        self.emblem_bg.setStroke(0, jint(0))
+        self.num.setShadowLayer(F(0), F(0), F(0), jint(0))
+        self.name.setLetterSpacing(F(0.06))
         self.num.setTextColor(jint(ink))
         self.name.setTextColor(jint(acc if not inv else ink))
         self.sub.setTextColor(jint(ink2))
@@ -538,7 +552,151 @@ class StreakView:
             if nxt is not None:
                 self.sub.setText(T("streak_next").format(name=nxt[0], left=nxt[1]))
             else:
-                self.sub.setText(T("streak_top"))
+                self.sub.setText(T("streak_best") % max(best, n))
+
+    # ---- Tsunami: the abyss
+    ABYSS_BG = (0xFF010308, 0xFF020A12, 0xFF03131C)
+    GOLD = 0xFFE9C46A
+    GOLD_HI = 0xFFFFE7AE
+    DEEP_TEXT = 0xFF7F98A6
+    WAVE_LAYERS = ((0x4A0E5866, 0.62, 14000), (0x3A178694, 0.44, 9500), (0x2A6FD0D4, 0.28, 6500))
+
+    def _abyss_colors(self):
+        gold, hi = sgn(self.GOLD), sgn(self.GOLD_HI)
+        self.bg.setColors(jarray(jint)([sgn(c) for c in self.ABYSS_BG]))
+        self.bg.setStroke(max(1, P(1)), jint(with_alpha(gold, 0.55)))
+        self.emblem_bg.setColor(jint(with_alpha(gold, 0.10)))
+        self.emblem_bg.setStroke(max(1, P(1.2)), jint(with_alpha(gold, 0.8)))
+        self.emblem.setColorFilter(color_filter(gold))
+        self.bar_bg.setColor(jint(with_alpha(WHITE, 0.07)))
+        self.bar_fill.setColor(jint(gold))
+        self.num.setTextColor(jint(hi))
+        self.num.setShadowLayer(F(P(6)), F(0), F(0), jint(with_alpha(gold, 0.75)))
+        self.name.setTextColor(jint(gold))
+        self.name.setLetterSpacing(F(0.32 if not self.compact else 0.18))
+        self.sub.setTextColor(jint(sgn(self.DEEP_TEXT)))
+        self.plus.setTextColor(jint(hi))
+
+    @_t("StreakView.set_abyss")
+    def set_abyss(self, on):
+        if on == self.abyss:
+            return
+        self.abyss = on
+        if on:
+            if self.deep is None:
+                try:
+                    self._build_deep()
+                except Exception:
+                    log_exc("abyss build")
+                    self.deep = None
+            if self.deep is not None:
+                self.deep.setVisibility(VISIBLE)
+        else:
+            self.stop_deep()
+            if self.deep is not None:
+                self.deep.setVisibility(GONE)
+        self.pal_key = None
+        self._sync_running()
+
+    def _build_deep(self):
+        """Layers behind the text, drawn once: faint far stars and three bands of slow waves. Each wave band is
+        a bitmap two periods wider than the plate, slid by exactly one period in a loop, so it never seams."""
+        ctx = self.c.ctx
+        deep = A.FrameLayout(ctx)
+        deep.setClipChildren(True)
+        sw, sh = P(420), P(60)
+        stars = A.Bitmap.createBitmap(sw, sh, A.Bitmap.Config.ARGB_8888)
+        cv = A.Canvas(stars)
+        paint = A.Paint(1)
+        import random as _r
+        rnd = _r.Random(214)
+        for i in range(34):
+            x, y = rnd.random() * sw, rnd.random() * sh * 0.6
+            r = P(0.35 + rnd.random() * 0.55)
+            a = 0.18 + rnd.random() * 0.45
+            paint.setColor(jint(with_alpha(sgn(self.GOLD_HI) if i % 5 else WHITE, a)))
+            cv.drawCircle(F(x), F(y), F(max(0.6, r)), paint)
+        sv = A.ImageView(ctx)
+        sv.setScaleType(A.ImageView.ScaleType.CENTER)
+        sv.setImageBitmap(stars)
+        deep.addView(sv, flp(-1, -1))
+        self.stars = sv
+        band_h = P(13) if self.compact else P(30)
+        self.waves = []
+        for idx, (col, frac, ms) in enumerate(self.WAVE_LAYERS):
+            period = P(150 - idx * 30)
+            n = int((P(440) + period) / period) + 2
+            bw, bh = period * n, band_h
+            bmp = A.Bitmap.createBitmap(bw, bh, A.Bitmap.Config.ARGB_8888)
+            c2 = A.Canvas(bmp)
+            path = A.Path()
+            amp = bh * (0.16 - 0.03 * idx)
+            top = bh * (1.0 - frac - 0.05 * idx) + amp
+            path.moveTo(F(0), F(bh))
+            steps = n * 24
+            for j in range(steps + 1):
+                x = bw * j / float(steps)
+                y = top + amp * math.sin(x / period * 2.0 * math.pi + idx * 1.7)
+                path.lineTo(F(x), F(y))
+            path.lineTo(F(bw), F(bh))
+            path.close()
+            p2 = A.Paint(1)
+            p2.setColor(jint(sgn(col)))
+            c2.drawPath(path, p2)
+            iv = A.ImageView(ctx)
+            iv.setScaleType(A.ImageView.ScaleType.FIT_XY)
+            iv.setImageBitmap(bmp)
+            deep.addView(iv, flp(bw, bh, 83))
+            self.waves.append((iv, period, ms if idx % 2 == 0 else int(ms * 1.1), -1 if idx % 2 else 1))
+        self.box.addView(deep, 0, flp(-1, -1))
+        self.deep = deep
+
+    def _sync_running(self):
+        want = self.abyss and self.visible and self.deep is not None
+        if want and not self.running:
+            self.start_deep()
+        elif not want and self.running:
+            self.stop_deep()
+
+    def set_visible(self, on):
+        self.visible = bool(on)
+        self._sync_running()
+
+    @_t("StreakView.start_deep")
+    def start_deep(self):
+        """Native, linear, endless: the bands slide, the stars breathe. Runs only while the plate is on screen."""
+        try:
+            from android.animation import ObjectAnimator, ValueAnimator
+            from android.view.animation import LinearInterpolator, AccelerateDecelerateInterpolator
+            self.stop_deep()
+            for iv, period, ms, direction in self.waves:
+                a0, a1 = (0.0, -float(period)) if direction > 0 else (-float(period), 0.0)
+                an = ObjectAnimator.ofFloat(iv, "translationX", jarray(jfloat)([a0, a1]))
+                an.setDuration(jlong(ms))
+                an.setRepeatCount(ValueAnimator.INFINITE)
+                an.setInterpolator(LinearInterpolator())
+                an.start()
+                self.deep_anims.append(an)
+            tw = ObjectAnimator.ofFloat(self.stars, "alpha", jarray(jfloat)([1.0, 0.45]))
+            tw.setDuration(jlong(3200))
+            tw.setRepeatCount(ValueAnimator.INFINITE)
+            tw.setRepeatMode(ValueAnimator.REVERSE)
+            tw.setInterpolator(AccelerateDecelerateInterpolator())
+            tw.start()
+            self.deep_anims.append(tw)
+            self.running = True
+        except Exception:
+            log_exc("abyss start")
+
+    @_t("StreakView.stop_deep")
+    def stop_deep(self):
+        anims, self.deep_anims = self.deep_anims, []
+        for an in anims:
+            try:
+                an.cancel()
+            except Exception:
+                _dexc("StreakView.stop_deep")
+        self.running = False
 
     # ---- updates
     @_t("StreakView.update")
@@ -551,9 +709,11 @@ class StreakView:
             return
         prev_n, prev_tier = self.n, self.tier
         self.n, self.tier, self.best, self.progress = n, tier, best, progress
-        inv = tier >= 4
-        if inv != self.inverted:
+        abyss = nxt is None
+        inv = tier >= 4 and not abyss
+        if inv != self.inverted or abyss != self.abyss:
             self.inverted = inv
+            self.set_abyss(abyss)
             self.colors(self.c.pal, force=True)
         self._emblem(tier)
         self._texts(d)
@@ -666,6 +826,7 @@ class StreakView:
 
     @_t("StreakView.leave")
     def leave(self):
+        self.set_visible(False)
         try:
             self.box.animate().cancel()
             self.box.animate().alpha(F(0.0)).scaleX(F(0.94)).scaleY(F(0.94)).setDuration(jlong(200)).start()

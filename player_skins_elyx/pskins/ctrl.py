@@ -173,6 +173,8 @@ class Ctrl:
         if self.vis_state.get(name) != vis:
             self.vis_state[name] = vis
             view.setVisibility(vis)
+            if name == "streak" and self.streak is not None:
+                self.streak.set_visible(show)
         view.setAlpha(F(a))
 
     @_t("Ctrl.refresh_all")
@@ -963,6 +965,8 @@ class Ctrl:
             return
         self.active = active
         log("skin %s" % ("active" if active else "passive (landscape/tablet)"))
+        if not active and self.streak is not None:
+            self.streak.set_visible(False)
         for view in self.mine:
             view.setVisibility(VISIBLE if active else GONE)
         self.vis_state.clear()
@@ -1591,6 +1595,11 @@ class Ctrl:
 
     @_t("Ctrl.close")
     def close(self):
+        if self.streak is not None:
+            try:
+                self.streak.set_visible(False)
+            except Exception:
+                log_exc("streak stop")
         if not self.closed:
             try:
                 self.release_foreign()
