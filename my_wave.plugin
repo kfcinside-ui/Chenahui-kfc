@@ -2,7 +2,7 @@ __id__ = "my_wave"
 __name__ = "Моя волна · My Wave"
 __description__ = "Бесконечная персональная волна во встроенном плеере Telegram — как «Моя волна» в Яндекс Музыке.\n\n• Треки из выбранных вами каналов и из Избранного\n• Учится на прослушиваниях: дослушали — плюс, пропустили в начале — минус\n• Настроения: грустное, бодрое, спокойное, мрачное\n• Характер волны открывается, когда она узнает ваш вкус\n• Похожие исполнители из Deezer, по желанию из Last.fm\n• Скробблинг в Last.fm (включается в настройках)\n\nЗапуск: три точки на экране чатов или боковое меню → «Моя волна», либо меню ⋮ плеера. Каналы добавляются в настройках плагина или через ⋮ в самом канале. Интерфейс подстраивается под язык приложения или системы (русский или английский).\n\n———\n\nAn endless personal wave in Telegram's built-in player, inspired by My Vibe in Yandex Music.\n\n• Tracks from channels you choose and from Saved Messages\n• Learns from your listening: a track played to the end is a plus, a track skipped early is a minus\n• Moods: sad, energetic, calm, dark\n• Wave characters unlock once the wave learns your taste\n• Similar artists from Deezer, or from Last.fm if you want\n• Last.fm scrobbling (turn it on in the settings)\n\nTo start: the three dots on the chats screen or the side menu → “My Wave”, or the player's ⋮ menu. Add channels in the plugin settings or via ⋮ inside the channel. The interface follows the app or system language (Russian or English)."
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -3401,36 +3401,153 @@ class WaveScreen:
             self.pulses.append(an)
     def _header(self, text):
         self._add(self._text(text, 14, _with_alpha(0xFFFFFFFF, 0.8), "bold"), top=28, bottom=10)
+    def _orb(self, name, n):
+        """A mood orb with its own character, drawn once per size: «Любое» shimmers with every mood colour,
+        «Бодрое» is a hot sun with rays, «Спокойное» calm water, «Грустное» deep blue with falling drops,
+        «Мрачное» near-black violet smoke with sparks. Glossy highlight on top, clipped to a circle."""
+        cache = getattr(self, "_orb_cache", None)
+        if cache is None:
+            cache = self._orb_cache = {}
+        key = (name, n)
+        if key in cache:
+            return cache[key]
+        import math as _m
+        import random as _r
+        from android.graphics import (Bitmap, Canvas, Paint, Path, RadialGradient, SweepGradient, Shader,
+                                      BlurMaskFilter)
+        bmp = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        cv = Canvas(bmp)
+        clip = Path()
+        clip.addCircle(jfloat(n / 2.0), jfloat(n / 2.0), jfloat(n / 2.0), Path.Direction.CW)
+        cv.clipPath(clip)
+        h = n / 2.0
+        def radial(c_in, c_out, cx=0.35, cy=0.3, extra=None):
+            paint = Paint(1)
+            cols = [_sgn(c_in), _sgn(c_out)] if extra is None else [_sgn(c_in), _sgn(extra), _sgn(c_out)]
+            paint.setShader(RadialGradient(jfloat(n * cx), jfloat(n * cy), jfloat(n * 0.85), jarray(jint)(cols), None, Shader.TileMode.CLAMP))
+            cv.drawRect(jfloat(0), jfloat(0), jfloat(n), jfloat(n), paint)
+        def stroke(color, width, blur=0.0):
+            paint = Paint(1)
+            paint.setStyle(Paint.Style.STROKE)
+            paint.setStrokeWidth(jfloat(width))
+            paint.setStrokeCap(Paint.Cap.ROUND)
+            paint.setColor(jint(color))
+            if blur > 0:
+                try:
+                    paint.setMaskFilter(BlurMaskFilter(jfloat(blur), BlurMaskFilter.Blur.NORMAL))
+                except Exception:
+                    pass
+            return paint
+        def fill(color, blur=0.0):
+            paint = Paint(1)
+            paint.setColor(jint(color))
+            if blur > 0:
+                try:
+                    paint.setMaskFilter(BlurMaskFilter(jfloat(blur), BlurMaskFilter.Blur.NORMAL))
+                except Exception:
+                    pass
+            return paint
+        def wave_path(y0, amp, cycles, phase):
+            path = Path()
+            steps = 32
+            for i in range(steps + 1):
+                x = n * i / float(steps)
+                y = y0 + amp * _m.sin(x / n * 2 * _m.pi * cycles + phase)
+                if i == 0:
+                    path.moveTo(jfloat(x), jfloat(y))
+                else:
+                    path.lineTo(jfloat(x), jfloat(y))
+            return path
+        if name == MOOD_ANY:
+            sweep = Paint(1)
+            cols = [0xFFFF7A1A, 0xFF14BEC8, 0xFF4A5CFF, 0xFF8A2EC0, 0xFFFF7A1A]
+            sweep.setShader(SweepGradient(jfloat(h), jfloat(h), jarray(jint)([_sgn(c) for c in cols]), None))
+            cv.drawRect(jfloat(0), jfloat(0), jfloat(n), jfloat(n), sweep)
+            white = Paint(1)
+            white.setShader(RadialGradient(jfloat(h), jfloat(h), jfloat(h * 0.9), jarray(jint)([_sgn(0xFFFFFFFF), _sgn(0x00FFFFFF)]),
+                                           None, Shader.TileMode.CLAMP))
+            cv.drawRect(jfloat(0), jfloat(0), jfloat(n), jfloat(n), white)
+        elif name == "Бодрое":
+            radial(0xFFFFEC78, 0xFFFF5A0A)
+            rays = stroke(_with_alpha(0xFFFFFAC8, 0.42), n * 0.035, n * 0.01)
+            for j in range(12):
+                a = j * _m.pi / 6
+                cv.drawLine(jfloat(h + n * 0.18 * _m.cos(a)), jfloat(h + n * 0.18 * _m.sin(a)),
+                            jfloat(h + n * 0.5 * _m.cos(a)), jfloat(h + n * 0.5 * _m.sin(a)), rays)
+            cv.drawCircle(jfloat(h), jfloat(h), jfloat(n * 0.17), fill(_with_alpha(0xFFFFFFDC, 0.8), n * 0.08))
+        elif name == "Спокойное":
+            radial(0xFFAAFFEB, 0xFF0A96AA)
+            for j in range(4):
+                cv.drawPath(wave_path(n * (0.38 + 0.15 * j), n * 0.035, 1.5, j), stroke(_with_alpha(0xFFFFFFFF, 0.47 - 0.08 * j), n * 0.03))
+        elif name == "Грустное":
+            radial(0xFF7896FF, 0xFF191E8C)
+            rnd = _r.Random(3)
+            for j in range(7):
+                x, y, ln = n * (0.2 + 0.6 * rnd.random()), n * (0.25 + 0.55 * rnd.random()), n * 0.12
+                cv.drawLine(jfloat(x), jfloat(y), jfloat(x - ln * 0.15), jfloat(y + ln), stroke(_with_alpha(0xFFC8DCFF, 0.6), n * 0.022))
+                cv.drawCircle(jfloat(x - ln * 0.15), jfloat(y + ln), jfloat(n * 0.032), fill(_with_alpha(0xFFDCEBFF, 0.85)))
+        elif name == "Мрачное":
+            radial(0xFF9646C8, 0xFF0C0416, cx=0.4, cy=0.35)
+            for j in range(3):
+                cv.drawPath(wave_path(n * (0.45 + 0.13 * j), n * 0.08, 1.0, j * 2.0), stroke(_with_alpha(0xFF000000, 0.55), n * 0.09, n * 0.04))
+            rnd = _r.Random(9)
+            for j in range(9):
+                cv.drawCircle(jfloat(n * rnd.random()), jfloat(n * rnd.random() * 0.8), jfloat(n * (0.01 + 0.012 * rnd.random())),
+                              fill(_with_alpha(0xFFE6C8FF, 0.88)))
+        else:
+            radial(0xFFFFFFFF, 0xFF888888)
+        cv.drawOval(jfloat(n * 0.18), jfloat(n * 0.1), jfloat(n * 0.55), jfloat(n * 0.38), fill(_with_alpha(0xFFFFFFFF, 0.33), n * 0.06))
+        cache[key] = bmp
+        return bmp
     def _moods(self):
-        from android.widget import LinearLayout, FrameLayout
-        from android.graphics.drawable import GradientDrawable
+        from android.widget import LinearLayout, FrameLayout, ImageView
+        from android.animation import ObjectAnimator, ValueAnimator
+        from android.view.animation import AccelerateDecelerateInterpolator
         p, eng = self.p, self.p.engine
         self._header(tl("Настроение"))
         row = LinearLayout(self.ctx)
         row.setOrientation(0)
         cur = (eng.mood() + 1) if eng.mood() is not None else 0
         names = [MOOD_ANY] + [m[0] for m in MOODS]
+        size = self.dp(50)
         for i, name in enumerate(names):
             col = _sgn(MOOD_COLORS.get(None if i == 0 else name, MOOD_COLORS[None]))
+            sel = i == cur
             cell = LinearLayout(self.ctx)
             cell.setOrientation(1)
             cell.setGravity(1)
-            ring = FrameLayout(self.ctx)
-            if i == cur:
+            stage = FrameLayout(self.ctx)
+            stage.setClipChildren(False)
+            if sel:
+                halo = ImageView(self.ctx)
+                halo.setScaleType(ImageView.ScaleType.FIT_XY)
+                halo.setImageBitmap(self._glow_bitmap())
+                halo.setColorFilter(jint(col))
+                halo.setAlpha(jfloat(0.55))
+                stage.addView(halo, self._lp(self.dp(84), self.dp(84), 17))
+                ring = FrameLayout(self.ctx)
                 ring.setBackground(self._round(0, 0, stroke=(self.dp(2), _sgn(0xFFFFFFFF)), oval=True))
-            orb = FrameLayout(self.ctx)
-            d = GradientDrawable()
-            d.setShape(1)
-            d.setGradientType(1)
-            d.setColors(jarray(jint)([_mix(col, _sgn(0xFFFFFFFF), 0.55), col, _mix(col, _sgn(0xFF000000), 0.25)]))
-            d.setGradientCenter(jfloat(0.35), jfloat(0.3))
-            d.setGradientRadius(jfloat(float(self.dp(34))))
-            orb.setBackground(d)
-            ring.addView(orb, self._lp(self.dp(46), self.dp(46), 17))
-            cell.addView(ring, self._llp(self.dp(54), self.dp(54)))
-            cell.addView(self._text(tl(name), 11, _with_alpha(0xFFFFFFFF, 0.85), center=True), self._llp(-2, -2, margins=(0, self.dp(6), 0, 0)))
+                stage.addView(ring, self._lp(size + self.dp(10), size + self.dp(10), 17))
+            orb = ImageView(self.ctx)
+            orb.setScaleType(ImageView.ScaleType.FIT_XY)
+            orb.setImageBitmap(self._orb(name, size))
+            if not sel:
+                orb.setAlpha(jfloat(0.82))
+            stage.addView(orb, self._lp(size, size, 17))
+            cell.addView(stage, self._llp(self.dp(62), self.dp(62)))
+            label = self._text(tl(name), 11, _sgn(0xFFFFFFFF) if sel else _with_alpha(0xFFFFFFFF, 0.7), "bold" if sel else "regular", center=True)
+            cell.addView(label, self._llp(-2, -2, margins=(0, self.dp(4), 0, 0)))
             self._click(cell, lambda i=i: p._set_mode("mood", i))
             row.addView(cell, self._llp(0, -2, 1.0))
+            if sel:
+                for prop in ("scaleX", "scaleY"):
+                    an = ObjectAnimator.ofFloat(orb, prop, jarray(jfloat)([1.0, 1.06]))
+                    an.setDuration(jlong(1800))
+                    an.setRepeatCount(ValueAnimator.INFINITE)
+                    an.setRepeatMode(ValueAnimator.REVERSE)
+                    an.setInterpolator(AccelerateDecelerateInterpolator())
+                    an.start()
+                    self.pulses.append(an)
         self._add(row)
     def _characters(self):
         from android.widget import LinearLayout
