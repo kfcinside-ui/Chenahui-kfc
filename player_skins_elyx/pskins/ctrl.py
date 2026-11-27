@@ -281,7 +281,8 @@ class Ctrl:
 
     @_t("Ctrl.vibe_enabled")
     def vibe_enabled(self):
-        return bool(self.p.get_setting("vibe_" + self.skin.key, False))
+        """The wave card is always there; whether the streak replaces it is My Wave's own setting."""
+        return True
 
     @_t("Ctrl._press")
     def _press(self, view, action):

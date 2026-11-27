@@ -110,11 +110,7 @@ class SpotifySkin(Skin):
         c.make_lcard()
         c.make_seek(track_dp=3, fill_dp=3, thumb_dp=12)
         if c.vibe_enabled():
-            try:
-                form = int(c.p.get_setting("vibe_form_spotify", 0))
-            except Exception:
-                form = 0
-            self.vibe_form = "card" if form == 1 else SPOTIFY_VIBE_FORM
+            self.vibe_form = SPOTIFY_VIBE_FORM
             if self.vibe_form == "pill":
                 c.make_vibe_pill()
             else:

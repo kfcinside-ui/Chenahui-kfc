@@ -1045,7 +1045,7 @@ class LiveLyrics:
         self.kick()
 
 
-SPOTIFY_VIBE_FORM = "pill"
+SPOTIFY_VIBE_FORM = "card"  # the large card above the lyrics line, with the full streak plate
 
 
 __all__ = [

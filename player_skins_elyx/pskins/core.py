@@ -111,18 +111,12 @@ STR = {
     "from_music": ("Играет из музыки", "Playing from Music"),
     "lyrics_preview": ("Текст песни", "Lyrics preview"),
     "vibe_by_track": ("Моя волна по треку", "My Wave by track"),
-    "vibe_form": ("Вид кнопки волны", "Wave button look"),
-    "vibe_form_pill": ("Маленькая, в ряду кнопок", "Small, in the button row"),
-    "vibe_form_card": ("Большая, над текстом песни", "Large, above the lyrics line"),
     "streak_row": ("подряд", "in a row"),
     "streak_best": ("рекорд %d", "best %d"),
     "streak_next": ("«{name}» через {left}", "{name} in {left}"),
     "streak_top": ("высший уровень", "top level"),
     "streak_lost": ("серия прервалась", "streak lost"),
     "vibe_short": ("Моя волна", "My Wave"),
-    "vibe_opt": ("Моя волна по треку", "My Wave by track"),
-    "vibe_opt_sub": ("Кнопка запуска волны по текущему треку. Без плагина «Моя волна» — с замочком",
-                     "Starts a wave from the current track. Without the My Wave plugin it shows a lock"),
     "comment_hint": ("Комментарий…", "Comment…"),
     "speed": ("Скорость воспроизведения", "Playback speed"),
     "order": ("Порядок и повтор", "Order and repeat"),
@@ -211,7 +205,7 @@ def T(key):
 
 
 # ---- logging (rewritten) ----
-_DEBUG = {"on": False, "max": 400, "max_off": 400, "path": None, "t_persist": 0.0, "plugin": None, "keys": ['fonts', 'fonts_soundcloud', 'fonts_spotify', 'fonts_yandex', 'mini', 'mini_soundcloud', 'mini_spotify', 'mini_yandex', 'others', 'others_soundcloud', 'others_spotify', 'others_yandex', 'photos', 'real_wave', 'spicy_lyrics', 'style', 'swipe_lyrics', 'theme', 'timer', 'timer_place', 'timer_soundcloud', 'timer_spotify', 'timer_yandex', 'vibe_form_spotify', 'vibe_soundcloud', 'vibe_spotify', 'vibe_yandex']}
+_DEBUG = {"on": False, "max": 400, "max_off": 400, "path": None, "t_persist": 0.0, "plugin": None, "keys": ['fonts', 'fonts_soundcloud', 'fonts_spotify', 'fonts_yandex', 'mini', 'mini_soundcloud', 'mini_spotify', 'mini_yandex', 'others', 'others_soundcloud', 'others_spotify', 'others_yandex', 'photos', 'real_wave', 'spicy_lyrics', 'style', 'swipe_lyrics', 'theme', 'timer', 'timer_place', 'timer_soundcloud', 'timer_spotify', 'timer_yandex']}
 
 
 def _dbg_ts():
