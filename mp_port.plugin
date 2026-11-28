@@ -1,8 +1,8 @@
 __id__ = "ym_to_channel"
 __name__ = "MP port"
-__description__ = "Выгружает музыку в ваш Telegram-канал: Яндекс Музыка (лайки и плейлисты), Spotify, YouTube Music и SoundCloud (плейлисты, альбомы и треки по ссылке). У каждого сервиса свои настройки, своя кнопка выгрузки и при желании свой канал. Всё приходит как музыка с названием, исполнителем и обложкой. Канал выбирается через ⋮ внутри канала → «MP port: выгружать сюда».\n\nExports music to your Telegram channel: Yandex Music (likes and playlists), Spotify, YouTube Music and SoundCloud (playlists, albums and tracks by link). Every service has its own settings, its own export button and, if you like, its own channel. Everything arrives as music with title, artist and cover. Pick the channel with ⋮ inside the channel → «MP port: export here»."
+__description__ = "Выгружает музыку в ваш Telegram-канал: Яндекс Музыка (лайки и плейлисты), Spotify, YouTube Music и SoundCloud (плейлисты, альбомы и треки по ссылке). У каждого сервиса свои настройки, своя кнопка выгрузки и при желании свой канал. Всё приходит как музыка с названием, исполнителем и обложкой, а в mp3 вшивается текст песни (с таймингами, если они есть). Канал выбирается через ⋮ внутри канала → «MP port: выгружать сюда».\n\nExports music to your Telegram channel: Yandex Music (likes and playlists), Spotify, YouTube Music and SoundCloud (playlists, albums and tracks by link). Every service has its own settings, its own export button and, if you like, its own channel. Everything arrives as music with title, artist and cover, and mp3 files get the lyrics embedded (time-synced when available). Pick the channel with ⋮ inside the channel → «MP port: export here»."
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.3.2"
+__version__ = "1.3.3"
 __icon__ = "FloppatmotherSet/1"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -34,6 +34,8 @@ YM_HEADERS = {
     "Accept-Language": "ru",
 }
 SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA"
+YM_LYRICS_KEY = "p93jhgh689SBReK6ghtw62"
+LRCLIB_SEARCH = "https://lrclib.net/api/search"
 EXT_CHROME = "https://chrome.google.com/webstore/detail/yandex-music-token/lcbjeookjibfhjjopieifgjnhlegmkib"
 EXT_FIREFOX = "https://addons.mozilla.org/firefox/addon/yandex-music-token/"
 TOKEN_HELP = (
@@ -759,6 +761,32 @@ class YandexMusic:
         res = self._call("GET", "/search", params={"text": text, "nocorrect": "false", "type": "track",
                                                    "page": 0, "playlist-in-path": "false"}) or {}
         return ((res.get("tracks") or {}).get("results")) or []
+    @_t("YandexMusic.lyrics")
+    def lyrics(self, tid, tr=None):
+        """(lrc, text) of a track: time-synced LRC when Yandex has it, else plain text; ('', '') when there is none.
+        Never raises: a missing text must not stop the export."""
+        import base64
+        import hmac
+        try:
+            li = (tr or {}).get("lyricsInfo") or {}
+            if tr is not None and not (li.get("hasAvailableSyncLyrics") or li.get("hasAvailableTextLyrics")):
+                return "", ""
+            fmt = "LRC" if (tr is None or li.get("hasAvailableSyncLyrics")) else "TEXT"
+            ts = str(int(time.time()))
+            sign = base64.b64encode(hmac.new(YM_LYRICS_KEY.encode(), ("%s%s" % (tid, ts)).encode(), hashlib.sha256).digest()).decode()
+            res = self._call("GET", "/tracks/%s/lyrics" % tid, params={"format": fmt, "timeStamp": ts, "sign": sign}) or {}
+            url = res.get("downloadUrl")
+            if not url:
+                return "", ""
+            import requests
+            r = requests.get(url, timeout=(8, 30))
+            r.encoding = "utf-8"
+            if r.status_code != 200:
+                return "", ""
+            return (r.text, "") if fmt == "LRC" else ("", r.text)
+        except Exception as e:
+            ylog("текст %s с Яндекса: %s" % (tid, e), debug=True)
+            return "", ""
     @_t("YandexMusic.download_url")
     def download_url(self, tid, quality):
         infos = self._call("GET", "/tracks/%s/download-info" % tid) or []
@@ -1226,7 +1254,63 @@ def _id3_cover(data):
     return b"APIC" + struct.pack(">I", len(body)) + b"\x00\x00" + body
 def _syncsafe(n):
     return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
-def write_tags(path, title, artist, album, cover):
+_LRC_TAG = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+def lrc_lines(text):
+    """[(ms, line)] of an LRC text, sorted."""
+    out = []
+    for raw in (text or "").splitlines():
+        tags = list(_LRC_TAG.finditer(raw))
+        if not tags:
+            continue
+        line = _LRC_TAG.sub("", raw).strip()
+        for m in tags:
+            out.append(((int(m.group(1)) * 60 + int(m.group(2))) * 1000 + int((m.group(3) or "0").ljust(3, "0")[:3]), line))
+    out.sort(key=lambda x: x[0])
+    return out
+def _u16z(text):
+    return "\ufeff".encode("utf-16-le") + (text or "").encode("utf-16-le") + b"\x00\x00"
+def _id3_frame(fid, body):
+    return fid.encode("ascii") + struct.pack(">I", len(body)) + b"\x00\x00" + body
+def _id3_lyrics(lrc, text):
+    """USLT (the words; LRC as is, Poweramp and Musicolet read its time tags) and, for LRC, SYLT with milliseconds."""
+    words = (lrc or text or "").strip()
+    if not words:
+        return b""
+    lang = b"rus" if re.search("[а-яё]", words.lower()) else b"eng"
+    frames = _id3_frame("USLT", b"\x01" + lang + _u16z("") + _u16z(words))
+    lines = lrc_lines(lrc) if lrc else []
+    if sum(1 for _, t in lines if t) >= 3:
+        body = b"\x01" + lang + b"\x02\x01" + _u16z("")
+        for ms, t in lines:
+            body += _u16z(t) + struct.pack(">I", max(0, int(ms)))
+        frames += _id3_frame("SYLT", body)
+    return frames
+def lrclib_lyrics(title, artists, dur):
+    """(lrc, text) from LRCLIB for a track that is not on Yandex; ('', '') when nothing matches. Never raises."""
+    try:
+        import requests
+        first = (split_artists(artists) or [artists])[0]
+        r = requests.get(LRCLIB_SEARCH, params={"track_name": title, "artist_name": first},
+                         headers={"User-Agent": "MP port/" + __version__}, timeout=(8, 20))
+        if r.status_code != 200:
+            return "", ""
+        want = {"title": title, "artists": artists, "dur": dur}
+        best, best_s = None, 0.0
+        for it in r.json() or []:
+            if it.get("instrumental") or not (it.get("syncedLyrics") or it.get("plainLyrics")):
+                continue
+            sc = match_score(want, it.get("trackName") or "", it.get("artistName") or "", float(it.get("duration") or 0))
+            if sc > 0 and it.get("syncedLyrics"):
+                sc += 0.05
+            if sc > best_s:
+                best, best_s = it, sc
+        if best is None:
+            return "", ""
+        return best.get("syncedLyrics") or "", "" if best.get("syncedLyrics") else (best.get("plainLyrics") or "")
+    except Exception as e:
+        ylog("текст с LRCLIB: %s" % e, debug=True)
+        return "", ""
+def write_tags(path, title, artist, album, cover, lrc="", text=""):
     with open(path, "rb") as f:
         audio = f.read()
     if audio[:3] == b"ID3" and len(audio) >= 10:
@@ -1238,6 +1322,7 @@ def write_tags(path, title, artist, album, cover):
         frames += _id3_text("TALB", album)
     if cover:
         frames += _id3_cover(cover)
+    frames += _id3_lyrics(lrc, text)
     header = b"ID3\x03\x00\x00" + _syncsafe(len(frames))
     with open(path + ".tag", "wb") as f:
         f.write(header + frames + audio)
@@ -1747,14 +1832,28 @@ class MpPortPlugin(BasePlugin):
         url, _ = ym.download_url(tid, QUALITIES[self._index("ym_quality", 0, len(QUALITIES))])
         path = self._path({"artists": artists, "title": title, "key": tid}, "mp3")
         ym.fetch(url, path)
-        write_tags(path, title, artists, album, ym.cover(tr))
+        lrc, text = self._lyrics_for(ym, tid, tr, title, artists, float(tr.get("durationMs") or 0) / 1000.0)
+        write_tags(path, title, artists, album, ym.cover(tr), lrc, text)
         return path
+    @_t("MpPortPlugin._lyrics_for")
+    def _lyrics_for(self, ym, tid, info, title, artists, dur):
+        """(lrc, text) to embed: Yandex when the track is there, else LRCLIB; nothing when the setting is off."""
+        if not self.get_setting("embed_lyrics", True):
+            return "", ""
+        lrc = text = ""
+        if ym is not None and tid:
+            lrc, text = ym.lyrics(tid, info)
+        if not lrc and not text:
+            lrc, text = lrclib_lyrics(title, artists, float(dur or 0))
+        ylog("текст для %s — %s: %s" % (artists, title, "с таймингами" if lrc else ("обычный" if text else "нет")), debug=True)
+        return lrc, text
     @_t("MpPortPlugin._file_sc")
     def _file_sc(self, tr, ctx):
         sc = self._sc(ctx)
         path = self._path(tr, "mp3")
         sc.fetch(tr, path)
-        write_tags(path, tr["title"], tr["artists"], tr["album"], sc.cover(tr))
+        lrc, text = self._lyrics_for(None, None, None, tr["title"], tr["artists"], tr.get("dur"))
+        write_tags(path, tr["title"], tr["artists"], tr["album"], sc.cover(tr), lrc, text)
         return path
     @_t("MpPortPlugin._file_matched")
     def _file_matched(self, svc, tr, ctx):
@@ -1786,7 +1885,8 @@ class MpPortPlugin(BasePlugin):
         path = self._path(tr, "mp3")
         ym.fetch(url, path)
         ylog("%s: найден в Яндексе (%.2f)" % (tr["key"], score))
-        write_tags(path, tr["title"], tr["artists"], tr["album"] or ym_names(best)[2], ym.cover(best))
+        lrc, text = self._lyrics_for(ym, str(best["id"]), best, tr["title"], tr["artists"], tr.get("dur"))
+        write_tags(path, tr["title"], tr["artists"], tr["album"] or ym_names(best)[2], ym.cover(best), lrc, text)
         return path
     @_t("MpPortPlugin._from_sc")
     def _from_sc(self, tr, ctx):
@@ -1798,7 +1898,8 @@ class MpPortPlugin(BasePlugin):
         path = self._path(tr, "mp3")
         sc.fetch(best, path)
         ylog("%s: найден на SoundCloud (%.2f)" % (tr["key"], score))
-        write_tags(path, tr["title"], tr["artists"], tr["album"] or best["album"], sc.cover(best))
+        lrc, text = self._lyrics_for(None, None, None, tr["title"], tr["artists"], tr.get("dur"))
+        write_tags(path, tr["title"], tr["artists"], tr["album"] or best["album"], sc.cover(best), lrc, text)
         return path
     @_t("MpPortPlugin._from_youtube")
     def _from_youtube(self, tr, ctx):
@@ -2005,6 +2106,11 @@ class MpPortPlugin(BasePlugin):
             Header(text=L("Канал", 'Channel')),
             Text(text=(ch or {}).get("title") or L("Общий канал не выбран", 'Common channel not chosen'), icon="msg_channel",
                  subtext=L("Общий канал для всех сервисов. Меняется через ⋮ внутри канала → «MP port: выгружать сюда»", 'Common channel for all services. Change it via ⋮ inside the channel → «MP port: export here»')),
+            Divider(),
+            Header(text=L("Файлы", 'Files')),
+            Switch(key="embed_lyrics", text=L("Вшивать текст песни в файл", 'Embed lyrics into the file'), default=True,
+                   icon="msg_text_outlined",
+                   subtext=L("С таймингами, если есть (Яндекс, LRCLIB). Его читают Genius Lyrics, Poweramp, Musicolet", 'Time-synced when available (Yandex, LRCLIB). Read by Genius Lyrics, Poweramp, Musicolet')),
             Divider(),
             Header(text=L("Выгрузка из всех сервисов", 'Export from all services')),
             Text(text=L("Остановить", 'Stop') if running else L("Выгрузить всё настроенное", 'Export everything set up'), icon="msg_download", accent=True,
