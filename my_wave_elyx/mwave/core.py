@@ -42,7 +42,7 @@ from org.telegram.messenger import (
 
 
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -733,9 +733,11 @@ def asset_check():
         bmp = BitmapFactory.decodeFile(path) if path else BitmapFactory.decodeByteArray(data, 0, len(data))
         if bmp is None:
             return tl("нет: %s") % "decode"
-        return "ok (%s, %dx%d)" % ("file" if path else "%d B" % len(data), int(bmp.getWidth()), int(bmp.getHeight()))
+        line = "ok (%s, %dx%d)" % ("file" if path else "%d B" % len(data), int(bmp.getWidth()), int(bmp.getHeight()))
     except Exception as e:
         return tl("нет: %s") % e
+    wave = asset_bitmap("wave/spark.png")
+    return line + "; wave/: " + ("ok" if wave is not None else tl("нет: %s") % "wave/spark.png")
 
 
 __all__ = [

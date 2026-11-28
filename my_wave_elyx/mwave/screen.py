@@ -48,6 +48,20 @@ from .hooks import *  # noqa
 from .panel import *  # noqa
 
 
+EN.update({
+    "Настроение волны — листайте ниже": "The wave's mood: swipe below",
+    "Выберите настроение": "Pick a mood",
+    "Волна подстроится под него": "The wave will follow it",
+    "Нет каналов-источников": "No source channels",
+    "Добавьте канал — волна возьмёт треки оттуда": "Add a channel and the wave will take tracks from it",
+    "Серия · %s": "Streak · %s",
+    "Выше уровня нет · рекорд %d": "Top level · record %d",
+    "до «{name}» {left} · рекорд {best}": "{left} to «{name}» · record {best}",
+})
+WAVE_KEYS = {"Любое": "any", "Грустное": "sad", "Бодрое": "energetic", "Спокойное": "calm", "Мрачное": "dark"}
+def wave_asset(name):
+    """A picture of the new wave screen from the archive (assets/wave/), or None: then the old drawing is used."""
+    return asset_bitmap("wave/" + name)
 MOOD_COLORS = {None: 0xFFB9BECB, "Грустное": 0xFF4A5CFF, "Бодрое": 0xFFFF7A1A, "Спокойное": 0xFF14BEC8, "Мрачное": 0xFF8A2EC0}
 SCREEN_BG = 0xFF06060A
 ABYSS_INK, ABYSS_HI, ABYSS_DIM = 0xFF4E9CCB, 0xFF7DBDE3, 0xFF56778C
@@ -187,6 +201,8 @@ class WaveScreen:
         tv.setTextColor(jint(color))
         if weight == "black":
             tv.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL))
+        elif weight == "medium":
+            tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
         elif weight == "bold":
             tv.setTypeface(AndroidUtilities.bold())
         if center:
@@ -365,7 +381,7 @@ class WaveScreen:
                     path.lineTo(jfloat(x), jfloat(y))
             cv.drawPath(path, paint)
         return bmp
-    def _build_background(self, root):
+    def _build_background_drawn(self, root):
         from android.widget import FrameLayout, ImageView
         from android.graphics.drawable import GradientDrawable
         from org.telegram.messenger import AndroidUtilities
@@ -400,10 +416,63 @@ class WaveScreen:
         fv = View(self.ctx)
         fv.setBackground(fade)
         bg.addView(fv, self._lp(-1, int(h * 0.62), 80))
+    def _smoke_tint(self, col, i):
+        return _mix(col, _sgn(0xFFFFFFFF), 0.62 if i == 0 else 0.5)
+    def _build_background(self, root):
+        """Two layers of silk smoke (pictures from the archive), tinted with the mood colour; they drift and
+        breathe slowly while the screen is open. Without the pictures: the drawn blobs and ribbons."""
+        a, b = wave_asset("bg_smoke_a.webp"), wave_asset("bg_smoke_b.webp")
+        self.smoke = a is not None and b is not None
+        if not self.smoke:
+            return self._build_background_drawn(root)
+        from android.widget import FrameLayout, ImageView
+        from android.graphics.drawable import GradientDrawable
+        from android.view import View
+        from org.telegram.messenger import AndroidUtilities
+        w = int(AndroidUtilities.displaySize.x)
+        h = int(AndroidUtilities.displaySize.y) + int(AndroidUtilities.statusBarHeight)
+        bg = FrameLayout(self.ctx)
+        root.addView(bg, self._lp(-1, -1))
+        self.blobs = []
+        ow, oh = int(w * 1.16), int(h * 1.08)
+        for i, (bmp, alpha) in enumerate(((a, 1.0), (b, 0.45))):
+            iv = ImageView(self.ctx)
+            iv.setScaleType(ImageView.ScaleType.FIT_XY)
+            iv.setImageBitmap(bmp)
+            c = self._smoke_tint(self.color, i)
+            iv.setColorFilter(jint(c))
+            iv.setAlpha(jfloat(alpha))
+            bg.addView(iv, self._lp(ow, oh, 51, (-(ow - w) // 2, -(oh - h) // 3, 0, 0)))
+            self.blobs.append((iv, c))
+        fade = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                                jarray(jint)([_with_alpha(SCREEN_BG, 0.0), _with_alpha(SCREEN_BG, 0.55), _sgn(SCREEN_BG)]))
+        fv = View(self.ctx)
+        fv.setBackground(fade)
+        bg.addView(fv, self._lp(-1, int(h * 0.36), 80))
     def _start_background(self):
         from android.animation import ObjectAnimator, ValueAnimator
         from android.view.animation import LinearInterpolator, AccelerateDecelerateInterpolator
         self._stop_background()
+        if getattr(self, "smoke", False):
+            moves = (((-18, 14, 1.06), 23000), ((22, -16, 1.08), 17000))
+            for (iv, _), ((dx, dy, sc), ms) in zip(self.blobs, moves):
+                for prop, a, b in (("translationX", 0.0, float(self.dp(dx))), ("translationY", 0.0, float(self.dp(dy))),
+                                   ("scaleX", 1.0, sc), ("scaleY", 1.0, sc)):
+                    an = ObjectAnimator.ofFloat(iv, prop, jarray(jfloat)([a, b]))
+                    an.setDuration(jlong(ms))
+                    an.setRepeatCount(ValueAnimator.INFINITE)
+                    an.setRepeatMode(ValueAnimator.REVERSE)
+                    an.setInterpolator(AccelerateDecelerateInterpolator())
+                    an.start()
+                    self.anims.append(an)
+            an = ObjectAnimator.ofFloat(self.blobs[1][0], "alpha", jarray(jfloat)([0.18, 0.72]))
+            an.setDuration(jlong(9000))
+            an.setRepeatCount(ValueAnimator.INFINITE)
+            an.setRepeatMode(ValueAnimator.REVERSE)
+            an.setInterpolator(AccelerateDecelerateInterpolator())
+            an.start()
+            self.anims.append(an)
+            return
         moves = ((60, 80, 1.15, 17000), (-70, 50, 0.9, 21000), (50, -60, 1.2, 15000), (-40, -70, 1.1, 19000))
         for (iv, _), (dx, dy, sc, ms) in zip(self.blobs, moves):
             for prop, a, b in (("translationX", 0.0, float(self.dp(dx))), ("translationY", 0.0, float(self.dp(dy))),
@@ -434,7 +503,10 @@ class WaveScreen:
         if col == self.color:
             return
         from android.animation import ObjectAnimator
-        targets = (col, _mix(col, _sgn(0xFFFFFFFF), 0.25), _mix(col, _sgn(0xFF000000), 0.35), _mix(col, _sgn(0xFFFF3CA0), 0.4))
+        if getattr(self, "smoke", False):
+            targets = tuple(self._smoke_tint(col, i) for i in range(len(self.blobs)))
+        else:
+            targets = (col, _mix(col, _sgn(0xFFFFFFFF), 0.25), _mix(col, _sgn(0xFF000000), 0.35), _mix(col, _sgn(0xFFFF3CA0), 0.4))
         for i, ((iv, old), new) in enumerate(zip(self.blobs, targets)):
             try:
                 an = ObjectAnimator.ofArgb(iv, "colorFilter", jarray(jint)([int(old), int(new)]))
@@ -592,6 +664,7 @@ class WaveScreen:
             self._now_playing()
         else:
             self._start_block()
+        self._hint(sig)
         self._moods()
         if sig[8] >= 0:
             self._streak(old[8] if old is not None else None)
@@ -613,28 +686,35 @@ class WaveScreen:
         if gravity is not None:
             lp.gravity = int(gravity)
         self.content.addView(view, lp)
+    def _title_color(self):
+        try:
+            if self.p.engine.mood() is None:
+                return _sgn(0xFFEBEEFF)
+        except Exception:
+            pass
+        return _mix(self.color, _sgn(0xFFFFFFFF), 0.3)
     def _top(self):
-        from android.widget import LinearLayout
-        self._add(self._text(tl("Моя волна"), 16, _sgn(0xFFFFFFFF), "bold", center=True), top=6)
-        row = LinearLayout(self.ctx)
-        row.setOrientation(0)
-        row.setGravity(16)
-        row.setPadding(self.dp(5), self.dp(5), self.dp(5), self.dp(5))
-        row.setBackground(self._round(_with_alpha(0xFF1E1E24, 0.85), self.dp(20)))
-        close, _ = self._circle_button("close", 30, _with_alpha(0xFFFFFFFF, 0.0), _sgn(0xFFDDDDDD), self.close, refresh=False)
-        row.addView(close, self._llp(self.dp(30), self.dp(30)))
+        """✕ on the left, «Моя волна» in the mood colour in the middle, a pink «Стоп» capsule on the right while
+        the wave plays."""
+        from android.widget import FrameLayout, LinearLayout
+        bar = FrameLayout(self.ctx)
+        close = FrameLayout(self.ctx)
+        close.addView(self._image(self._icon("close", self.dp(24), _sgn(0xFFFFFFFF)), 24), self._lp(-1, -1))
+        self._click(close, self.close, refresh=False)
+        bar.addView(close, self._lp(self.dp(40), self.dp(40), 3 | 16, (-self.dp(8), 0, 0, 0)))
+        bar.addView(self._text(tl("Моя волна"), 18, self._title_color(), "bold", center=True), self._lp(-2, -2, 17))
         if self.p.active:
+            ink = _sgn(0xFF460A1E)
             stop = LinearLayout(self.ctx)
             stop.setOrientation(0)
             stop.setGravity(17)
-            stop.setPadding(self.dp(12), 0, self.dp(14), 0)
-            stop.setBackground(self._round(_sgn(0xFFFF5C6E), self.dp(15)))
-            stop.addView(self._image(self._icon("stop", self.dp(14), _sgn(0xFFFFFFFF)), 14), self._llp(self.dp(14), self.dp(14)))
-            stop.addView(self._text(tl("Стоп"), 13, _sgn(0xFFFFFFFF), "bold"), self._llp(-2, -2, margins=(self.dp(5), 0, 0, 0)))
+            stop.setPadding(self.dp(12), 0, self.dp(16), 0)
+            stop.setBackground(self._round(_sgn(0xFFFF7A96), self.dp(16)))
+            stop.addView(self._image(self._icon("stop", self.dp(16), ink), 16), self._llp(self.dp(16), self.dp(16)))
+            stop.addView(self._text(tl("Стоп"), 15, ink, "bold"), self._llp(-2, -2, margins=(self.dp(6), 0, 0, 0)))
             self._click(stop, lambda: self.p.stop_wave())
-            row.addView(stop, self._llp(-2, self.dp(30), margins=(self.dp(8), 0, 0, 0)))
-        from android.view import Gravity
-        self._add(row, top=10, bottom=8, w=-2, gravity=Gravity.CENTER_HORIZONTAL)
+            bar.addView(stop, self._lp(-2, self.dp(32), 5 | 16))
+        self._add(bar, h=self.dp(48), top=4)
     def _subline(self):
         eng = self.p.engine
         parts = []
@@ -642,50 +722,49 @@ class WaveScreen:
             parts.append(tl(MOODS[eng.mood()][0]))
         return " · ".join(parts) or tl("Любое")
     def _now_playing(self):
-        from android.widget import LinearLayout, FrameLayout
+        """The artist huge, the cover small, then pause · the title in a capsule · the heart."""
+        from android.widget import LinearLayout
         from android.view import Gravity
         p = self.p
         mo, meta = p._current_keys()
         artist = (meta.get("a") or "?").strip()
-        big = self._text(artist, 38 if len(artist) < 14 else (30 if len(artist) < 22 else 24), _sgn(0xFFFFFFFF), "black", center=True, lines=2)
-        self._add(big, top=26)
-        self._add(self._text(self._subline(), 13, _with_alpha(0xFFFFFFFF, 0.7), center=True), top=6)
-        cover = self._cover(mo)
+        n = len(artist)
+        big = self._text(artist, 46 if n <= 12 else (40 if n <= 18 else (34 if n <= 26 else 28)), _sgn(0xFFFFFFFF), "black",
+                         center=True, lines=2)
+        try:
+            big.setLetterSpacing(jfloat(-0.02))
+            big.setLineSpacing(jfloat(0.0), jfloat(0.9))
+        except Exception:
+            pass
+        self._add(big, top=30)
+        cover = self._cover(mo, radius=6)
         self._click(cover, self._open_player, refresh=False)
-        self._add(cover, h=self.dp(96), w=self.dp(96), top=24, gravity=Gravity.CENTER_HORIZONTAL)
+        self._add(cover, h=self.dp(76), w=self.dp(76), top=22, gravity=Gravity.CENTER_HORIZONTAL)
+        glass = _with_alpha(0xFFFFFFFF, 0.09)
         row = LinearLayout(self.ctx)
         row.setOrientation(0)
         row.setGravity(16)
-        pb, iv = self._circle_button("pause", 46, _with_alpha(0xFF2A2A32, 0.9), _sgn(0xFFFFFFFF), self._toggle_play, refresh=False)
+        pb, iv = self._circle_button("pause", 46, glass, _sgn(0xFFFFFFFF), self._toggle_play, refresh=False)
         self.play_icon = iv
         self._play_kind = None
         row.addView(pb, self._llp(self.dp(46), self.dp(46)))
-        title = self._text(meta.get("t") or "", 14, _sgn(0xFFFFFFFF), "bold", center=True)
-        title.setBackground(self._round(_with_alpha(0xFF2A2A32, 0.9), self.dp(23)))
-        title.setPadding(self.dp(14), 0, self.dp(14), 0)
+        title = self._text(meta.get("t") or "", 15, _sgn(0xFFFFFFFF), "bold", center=True)
+        title.setBackground(self._round(glass, self.dp(23)))
+        title.setPadding(self.dp(16), 0, self.dp(16), 0)
         self._click(title, self._open_player, refresh=False)
         row.addView(title, self._llp(0, self.dp(46), 1.0, margins=(self.dp(8), 0, self.dp(8), 0)))
         liked = self.sig[4]
-        lb, _ = self._circle_button("heart" if liked else "heart_line", 46, _with_alpha(0xFF2A2A32, 0.9),
+        lb, _ = self._circle_button("heart" if liked else "heart_line", 46, glass,
                                     _sgn(0xFFFF4D6A) if liked else _sgn(0xFFFFFFFF), p.action_like)
         row.addView(lb, self._llp(self.dp(46), self.dp(46)))
-        self._add(row, top=22)
+        self._add(row, top=18)
         self._sync_play_icon()
-        acts = LinearLayout(self.ctx)
-        acts.setOrientation(0)
-        for text, fn in ((tl("Не то"), p.action_dislike), (tl("Скрыть исполнителя"), p.action_ban)):
-            chip = self._text(text, 13, _with_alpha(0xFFFFFFFF, 0.9), "bold", center=True)
-            chip.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.10), self.dp(17)))
-            chip.setPadding(self.dp(16), 0, self.dp(16), 0)
-            self._click(chip, fn)
-            acts.addView(chip, self._llp(-2, self.dp(34), margins=(0, 0, self.dp(8), 0)))
-        self._add(acts, top=12)
-    def _cover(self, mo):
+    def _cover(self, mo, radius=12):
         from android.widget import FrameLayout
         box = FrameLayout(self.ctx)
-        box.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.08), self.dp(12)))
+        box.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.08), self.dp(radius)))
         box.setClipToOutline(True)
-        box.addView(self._image(self._icon("wave", self.dp(34), _with_alpha(0xFFFFFFFF, 0.5)), 34), self._lp(-1, -1))
+        box.addView(self._image(self._icon("wave", self.dp(30), _with_alpha(0xFFFFFFFF, 0.5)), 30), self._lp(-1, -1))
         try:
             from org.telegram.ui.Components import BackupImageView
             from org.telegram.messenger import ImageLocation, FileLoader
@@ -693,7 +772,7 @@ class WaveScreen:
             thumb = FileLoader.getClosestPhotoSizeWithSize(doc.thumbs, 320) if doc is not None and doc.thumbs is not None else None
             if thumb is not None:
                 iv = BackupImageView(self.ctx)
-                iv.setRoundRadius(self.dp(12))
+                iv.setRoundRadius(self.dp(radius))
                 iv.setImage(ImageLocation.getForDocument(thumb, doc), "160_160", None, None, mo)
                 box.addView(iv, self._lp(-1, -1))
         except Exception:
@@ -820,32 +899,92 @@ class WaveScreen:
             mc.pauseMessage(mo)
         ui(self._sync_play_icon, 150)
     def _start_block(self):
-        from android.widget import FrameLayout, LinearLayout
+        """Wave off: «Моя волна» huge, a glass disc with light waves running through it and a white capsule."""
         from android.view import Gravity
         p = self.p
-        self._add(self._text(tl("Моя волна"), 44, _sgn(0xFFFFFFFF), "black", center=True), top=34)
-        hint = tl("Бесконечный поток из ваших каналов под ваше настроение")
-        self._add(self._text(hint, 14, _with_alpha(0xFFFFFFFF, 0.7), center=True, lines=2), top=8)
+        big = self._text(tl("Моя волна"), 46, _sgn(0xFFFFFFFF), "black", center=True)
+        try:
+            big.setLetterSpacing(jfloat(-0.02))
+        except Exception:
+            pass
+        self._add(big, top=30)
         busy = p.wave_q.busy("start")
         no_src = not p.catalog.channels
-        box = FrameLayout(self.ctx)
-        halo = FrameLayout(self.ctx)
-        halo.setBackground(self._round(_with_alpha(self.color, 0.28), 0, oval=True))
-        box.addView(halo, self._lp(self.dp(132), self.dp(132), 17))
-        btn, _ = self._circle_button("play", 104, _sgn(0xFFFFFFFF), _sgn(0xFF06060A),
-                                     (lambda: p.ui_add_channel_dialog()) if no_src else (lambda: p.start_wave()))
-        box.addView(btn, self._lp(self.dp(104), self.dp(104), 17))
-        self._add(box, h=self.dp(150), w=self.dp(150), top=26, gravity=Gravity.CENTER_HORIZONTAL)
+        fn = (lambda: p.ui_add_channel_dialog()) if no_src else (lambda: p.start_wave())
+        box, size = self._start_button(fn)
+        self._add(box, h=self.dp(size), w=self.dp(size), top=12, gravity=Gravity.CENTER_HORIZONTAL)
         label = tl("Добавить канал-источник") if no_src else (tl("Настраиваю волну…") if busy else tl("Запустить волну"))
-        self._add(self._text(label, 16, _sgn(0xFFFFFFFF), "bold", center=True), top=4)
-        self._pulse(halo)
+        pill = self._text(label, 16, _sgn(0xFF0A0A10), "bold", center=True)
+        pill.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.93), self.dp(22)))
+        pill.setPadding(self.dp(24), 0, self.dp(24), 0)
+        self._click(pill, fn)
+        self._add(pill, h=self.dp(44), w=-2, top=12, gravity=Gravity.CENTER_HORIZONTAL)
         _, meta = p._current_keys()
         if meta and not no_src:
             chip = self._text(tl("По этому треку") + " · " + (meta.get("t") or ""), 13, _with_alpha(0xFFFFFFFF, 0.9), "bold", center=True)
             chip.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.10), self.dp(17)))
             chip.setPadding(self.dp(16), 0, self.dp(16), 0)
             self._click(chip, p.action_track_wave)
-            self._add(chip, h=self.dp(34), w=-2, top=14, gravity=Gravity.CENTER_HORIZONTAL)
+            self._add(chip, h=self.dp(34), w=-2, top=10, gravity=Gravity.CENTER_HORIZONTAL)
+    def _start_button(self, fn):
+        """(view, size in dp): the glass disc whose wave strip slides in a loop, or the old white play button."""
+        from android.widget import FrameLayout, ImageView
+        from android.animation import ObjectAnimator, ValueAnimator
+        from android.view.animation import LinearInterpolator
+        disc, waves, vig = wave_asset("start_disc.png"), wave_asset("start_waves.png"), wave_asset("start_vignette.png")
+        box = FrameLayout(self.ctx)
+        if disc is None or waves is None or vig is None:
+            halo = FrameLayout(self.ctx)
+            halo.setBackground(self._round(_with_alpha(self.color, 0.28), 0, oval=True))
+            box.addView(halo, self._lp(self.dp(132), self.dp(132), 17))
+            btn, _ = self._circle_button("play", 104, _sgn(0xFFFFFFFF), _sgn(0xFF06060A), fn)
+            box.addView(btn, self._lp(self.dp(104), self.dp(104), 17))
+            self._pulse(halo)
+            return box, 150
+        size = self.dp(132)
+        box.setBackground(self._round(_sgn(0xFF16171F), 0, oval=True))
+        box.setClipToOutline(True)
+        strip = None
+        for bmp, w in ((disc, size), (waves, size * 2), (vig, size)):
+            iv = ImageView(self.ctx)
+            iv.setScaleType(ImageView.ScaleType.FIT_XY)
+            iv.setImageBitmap(bmp)
+            box.addView(iv, self._lp(w, size, 51))
+            if bmp is waves:
+                strip = iv
+        an = ObjectAnimator.ofFloat(strip, "translationX", jarray(jfloat)([0.0, -float(size)]))
+        an.setDuration(jlong(2600))
+        an.setRepeatCount(ValueAnimator.INFINITE)
+        an.setInterpolator(LinearInterpolator())
+        an.start()
+        self.pulses.append(an)
+        self._click(box, fn)
+        return box, 132
+    def _hint(self, sig):
+        """The spark row under the controls: the mood and what it means, or what to do next."""
+        from android.widget import FrameLayout, LinearLayout, ImageView
+        eng = self.p.engine
+        if not self.p.catalog.channels:
+            one, two = tl("Нет каналов-источников"), tl("Добавьте канал — волна возьмёт треки оттуда")
+        elif sig[0] and sig[2]:
+            name = MOODS[eng.mood()][0] if eng.mood() is not None else MOOD_ANY
+            one, two = "%s · %s" % (tl(name), tl(self.MOOD_HINTS.get(name, ""))), tl("Настроение волны — листайте ниже")
+        else:
+            one, two = tl("Выберите настроение"), tl("Волна подстроится под него")
+        row = FrameLayout(self.ctx)
+        spark = wave_asset("spark.png")
+        iv = ImageView(self.ctx)
+        iv.setScaleType(ImageView.ScaleType.FIT_XY)
+        iv.setImageBitmap(spark if spark is not None else self._icon("star", self.dp(22), _sgn(0xFFFFFFFF)))
+        sz = self.dp(54 if spark is not None else 22)
+        row.addView(iv, self._lp(sz, sz, 3 | 16, (-self.dp(10) if spark is not None else 0, 0, 0, 0)))
+        col = LinearLayout(self.ctx)
+        col.setOrientation(1)
+        col.setGravity(1)
+        col.addView(self._text(one, 15, _with_alpha(0xFFFFFFFF, 0.92), "medium", center=True), self._llp(-1, -2))
+        col.addView(self._text(two, 14, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True), self._llp(-1, -2, margins=(0, self.dp(3), 0, 0)))
+        row.addView(col, self._lp(-1, -2, 16, (self.dp(40), 0, self.dp(8), 0)))
+        self._add(row, h=self.dp(56), top=16)
     def _pulse(self, view):
         from android.animation import ObjectAnimator, ValueAnimator
         from android.view.animation import AccelerateDecelerateInterpolator
@@ -958,7 +1097,7 @@ class WaveScreen:
         return bmp
     MOOD_HINTS = {"Любое": "всё подряд", "Бодрое": "энергия и драйв", "Спокойное": "фон и отдых",
                   "Грустное": "под настроение", "Мрачное": "тёмное и тяжёлое"}
-    def _moods(self):
+    def _moods_orbs(self):
         """Moods as a horizontal slider of big orbs (like the Yandex Music «My Vibe» carousel), edge to edge;
         the chosen one has a halo, a ring and breathes, and the slider scrolls to it."""
         from android.widget import LinearLayout, FrameLayout, ImageView, HorizontalScrollView
@@ -1027,6 +1166,82 @@ class WaveScreen:
             except Exception:
                 pass
         ui(to_selected, 60)
+    def _moods(self):
+        """Moods as a carousel of glowing domes with a puffy icon on top (pictures from the archive), edge to edge;
+        the chosen one is full size, its icon floats and the dome breathes, the others are smaller and dimmer."""
+        if wave_asset("dome_any.png") is None:
+            return self._moods_orbs()
+        from android.widget import LinearLayout, FrameLayout, ImageView, HorizontalScrollView
+        from android.animation import ObjectAnimator, ValueAnimator
+        from android.view.animation import AccelerateDecelerateInterpolator
+        p, eng = self.p, self.p.engine
+        hs = HorizontalScrollView(self.ctx)
+        hs.setHorizontalScrollBarEnabled(False)
+        hs.setOverScrollMode(2)
+        hs.setClipChildren(False)
+        row = LinearLayout(self.ctx)
+        row.setOrientation(0)
+        row.setPadding(self.dp(14), 0, self.dp(14), 0)
+        row.setClipChildren(False)
+        cur = (eng.mood() + 1) if eng.mood() is not None else 0
+        names = [MOOD_ANY] + [m[0] for m in MOODS]
+        cell_w, cell_h = self.dp(118), self.dp(200)
+        dome_w, dome_h = self.dp(115), self.dp(153)
+        dome_top = self.dp(30)
+        body_top = dome_top + self.dp(16)
+        icon = self.dp(52)
+
+        def loop(view, prop, a, b, ms):
+            an = ObjectAnimator.ofFloat(view, prop, jarray(jfloat)([a, b]))
+            an.setDuration(jlong(ms))
+            an.setRepeatCount(ValueAnimator.INFINITE)
+            an.setRepeatMode(ValueAnimator.REVERSE)
+            an.setInterpolator(AccelerateDecelerateInterpolator())
+            an.start()
+            self.pulses.append(an)
+        for i, name in enumerate(names):
+            key = WAVE_KEYS.get(name, "any")
+            sel = i == cur
+            cell = FrameLayout(self.ctx)
+            cell.setClipChildren(False)
+            dome = ImageView(self.ctx)
+            dome.setScaleType(ImageView.ScaleType.FIT_XY)
+            dome.setImageBitmap(wave_asset("dome_%s.png" % key) or wave_asset("dome_any.png"))
+            cell.addView(dome, self._lp(dome_w, dome_h, 49, (0, dome_top, 0, 0)))
+            ic_bmp = wave_asset("icon_%s.png" % key)
+            ic = None
+            if ic_bmp is not None:
+                ic = ImageView(self.ctx)
+                ic.setScaleType(ImageView.ScaleType.FIT_XY)
+                ic.setImageBitmap(ic_bmp)
+                cell.addView(ic, self._lp(icon, icon, 49, (0, body_top - int(icon * 0.66), 0, 0)))
+            cell.addView(self._text(tl(name), 14, _sgn(0xFFFFFFFF), "bold", center=True), self._lp(-1, -2, 49, (0, body_top + self.dp(34), 0, 0)))
+            if sel:
+                cell.addView(self._text(tl(self.MOOD_HINTS.get(name, "")), 12, _with_alpha(0xFFFFFFFF, 0.8), "medium", center=True),
+                             self._lp(-1, -2, 49, (0, body_top + self.dp(54), 0, 0)))
+                dome.setPivotY(jfloat(float(dome_h)))
+                loop(dome, "scaleX", 1.0, 1.03, 2200)
+                loop(dome, "scaleY", 1.0, 1.03, 2200)
+                if ic is not None:
+                    loop(ic, "translationY", 0.0, -float(self.dp(5)), 1600)
+            else:
+                cell.setPivotX(jfloat(cell_w / 2.0))
+                cell.setPivotY(jfloat(float(dome_top)))
+                cell.setScaleX(jfloat(0.88))
+                cell.setScaleY(jfloat(0.88))
+                cell.setAlpha(jfloat(0.82))
+            self._click(cell, lambda i=i: p._set_mode("mood", i), swipe=False)
+            row.addView(cell, self._llp(cell_w, cell_h))
+        hs.addView(row)
+        self.content.addView(hs, self._llp(-1, -2, margins=(-self.dp(20), self.dp(6), -self.dp(20), 0)))
+
+        def to_selected():
+            try:
+                x = max(0, cell_w * cur + self.dp(14) - (int(hs.getWidth()) - cell_w) // 2)
+                hs.smoothScrollTo(int(x), 0)
+            except Exception:
+                pass
+        ui(to_selected, 60)
     def _wave_icon(self, lines, size, color):
         import math as _m
         from android.graphics import Bitmap, Canvas, Paint, Path
@@ -1073,95 +1288,85 @@ class WaveScreen:
         Canvas(bmp).drawPath(path, paint)
         return bmp, period
     def _streak(self, prev_n):
-        """The streak as a living plate: an emblem that gains waves with the tier, the count, the tier name,
-        how far the next tier is and the record, a bar that fills. Storm is a filled accent plate, Tsunami the
-        deep «abyss» with drifting waves. +1 rolls the count in, floats a «+1» and moves the bar (at Tsunami
-        bubbles rise as well); a new tier spins the emblem; a lost streak shakes."""
+        """The streak as a plate under the moods: «Серия · stage», the count big, a bar to the next stage, how far it
+        is and the record. Storm is a filled accent plate; Tsunami the deep «Бездна» (picture from the archive) with
+        bubbles drifting up and no bar. +1 rolls the count in and floats a «+1» (bubbles rise at Tsunami), a new
+        stage pops the plate, a lost streak shakes the count."""
         from android.widget import FrameLayout, LinearLayout, ImageView
         from android.graphics.drawable import GradientDrawable
-        from android.animation import ObjectAnimator, ValueAnimator
-        from android.view.animation import LinearInterpolator, OvershootInterpolator, DecelerateInterpolator, CycleInterpolator
+        from android.view.animation import OvershootInterpolator, DecelerateInterpolator, CycleInterpolator
         n, best = self.p.profile.streak()
         tier = streak_tier(n)
         top = tier + 1 >= len(STREAK_TIERS)
         storm = tier >= STREAK_INVERT_FROM and not top
         acc = self.color
+        box = FrameLayout(self.ctx)
+        radius = self.dp(24)
+        deep = wave_asset("plate_deep.png") if top else None
         if top:
-            bg = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, jarray(jint)([_sgn(0xFF010308), _sgn(0xFF020A12), _sgn(0xFF03131C)]))
-            bg.setStroke(self.dp(1), jint(_with_alpha(ABYSS_INK, 0.55)))
+            if deep is not None:
+                box.setBackground(self._round(_sgn(0xFF03131C), radius))
+                iv = ImageView(self.ctx)
+                iv.setScaleType(ImageView.ScaleType.FIT_XY)
+                iv.setImageBitmap(deep)
+                box.addView(iv, self._lp(-1, -1))
+            else:
+                bg = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, jarray(jint)([_sgn(0xFF010308), _sgn(0xFF020A12), _sgn(0xFF03131C)]))
+                bg.setStroke(self.dp(1), jint(_with_alpha(ABYSS_INK, 0.55)))
+                bg.setCornerRadius(jfloat(float(radius)))
+                box.setBackground(bg)
             ink, hi, dim = _sgn(ABYSS_INK), _sgn(ABYSS_HI), _sgn(ABYSS_DIM)
         elif storm:
             bg = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, jarray(jint)([acc, _mix(acc, _sgn(0xFFFFFFFF), 0.25)]))
+            bg.setCornerRadius(jfloat(float(radius)))
+            box.setBackground(bg)
             ink = hi = _sgn(0xFF101014)
             dim = _with_alpha(0xFF101014, 0.65)
         else:
-            bg = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, jarray(jint)([_with_alpha(acc, 0.26), _with_alpha(acc, 0.08)]))
-            bg.setStroke(self.dp(1), jint(_with_alpha(acc, 0.35)))
-            ink, hi, dim = acc, _sgn(0xFFFFFFFF), _with_alpha(0xFFFFFFFF, 0.6)
-        bg.setCornerRadius(jfloat(float(self.dp(24))))
-        box = FrameLayout(self.ctx)
-        box.setBackground(bg)
+            box.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.07), radius, stroke=(self.dp(1), _with_alpha(0xFFFFFFFF, 0.12))))
+            ink, hi, dim = _sgn(0xFFFFFFFF), _sgn(0xFFFFFFFF), _with_alpha(0xFFFFFFFF, 0.6)
         box.setClipToOutline(True)
-        if top:
-            for idx in range(3):
-                bmp, period = self._abyss_band(idx, self.dp(34))
-                iv = ImageView(self.ctx)
-                iv.setScaleType(ImageView.ScaleType.FIT_XY)
-                iv.setImageBitmap(bmp)
-                box.addView(iv, self._lp(bmp.getWidth(), self.dp(34), 83))
-                a0, a1 = (0.0, -float(period)) if idx % 2 == 0 else (-float(period), 0.0)
-                an = ObjectAnimator.ofFloat(iv, "translationX", jarray(jfloat)([a0, a1]))
-                an.setDuration(jlong((14000, 9500, 6500)[idx]))
-                an.setRepeatCount(ValueAnimator.INFINITE)
-                an.setInterpolator(LinearInterpolator())
-                an.start()
-                self.pulses.append(an)
-        row = LinearLayout(self.ctx)
-        row.setOrientation(0)
-        row.setGravity(16)
-        row.setPadding(self.dp(16), 0, self.dp(18), 0)
-        emblem = FrameLayout(self.ctx)
-        emblem.setBackground(self._round(_with_alpha(ink, 0.10 if top else 0.14), 0, oval=True,
-                                         stroke=(self.dp(1), _with_alpha(ink, 0.8)) if top else None))
-        lines = 1 if tier < 2 else (2 if tier < 4 else 3)
-        emblem.addView(self._image(self._wave_icon(lines, self.dp(28), ink), 28), self._lp(-1, -1))
-        row.addView(emblem, self._llp(self.dp(56), self.dp(56)))
         col = LinearLayout(self.ctx)
         col.setOrientation(1)
+        col.setPadding(self.dp(20), self.dp(12), self.dp(20), self.dp(12))
+        col.addView(self._text(tl("Серия · %s") % tier_name(tier), 13, dim, "medium"), self._llp(-1, -2))
         line = LinearLayout(self.ctx)
         line.setOrientation(0)
-        line.setGravity(80)
-        num = self._text(str(n), 32, hi, "black")
+        line.setGravity(16)
+        num = self._text(str(n), 40, hi, "black")
         if top:
-            num.setShadowLayer(jfloat(float(self.dp(6))), jfloat(0.0), jfloat(0.0), jint(_with_alpha(ABYSS_INK, 0.55)))
+            num.setShadowLayer(jfloat(float(self.dp(8))), jfloat(0.0), jfloat(0.0), jint(_with_alpha(ABYSS_INK, 0.6)))
         line.addView(num, self._llp(-2, -2))
-        name = self._text(tier_name(tier).upper(), 13, hi if storm else ink, "bold")
-        name.setLetterSpacing(jfloat(0.32 if top else 0.1))
-        line.addView(name, self._llp(-2, -2, margins=(self.dp(10), 0, 0, self.dp(6))))
-        col.addView(line, self._llp(-1, -2))
-        if top:
-            sub = tl("Рекорд: %d") % max(best, n)
-        else:
-            sub = tl("До уровня «%s» осталось %d. Рекорд: %d") % (tier_name(tier + 1), STREAK_TIERS[tier + 1][0] - n, best)
-        col.addView(self._text(sub, 12, dim, lines=1), self._llp(-1, -2, margins=(0, self.dp(2), 0, 0)))
         fill = None
         frac = 1.0
+        holder = None
         if not top:
             low, high = STREAK_TIERS[tier][0], STREAK_TIERS[tier + 1][0]
             frac = max(0.02, min(1.0, (n - low) / float(max(1, high - low))))
             track = FrameLayout(self.ctx)
-            track.setBackground(self._round(_with_alpha(ink if storm else 0xFFFFFFFF, 0.16 if storm else 0.12), self.dp(3)))
+            track.setBackground(self._round(_with_alpha(ink, 0.16), self.dp(3)))
             fill = FrameLayout(self.ctx)
             fill.setBackground(self._round(ink, self.dp(3)))
             fill.setPivotX(jfloat(0.0))
             track.addView(fill, self._lp(-1, -1))
-            col.addView(track, self._llp(-1, self.dp(5), margins=(0, self.dp(9), 0, 0)))
-        row.addView(col, self._llp(0, -2, 1.0, margins=(self.dp(14), 0, 0, 0)))
-        box.addView(row, self._lp(-1, -1))
-        plus = self._text("+1", 14, hi, "black", center=True)
+            line.addView(track, self._llp(0, self.dp(6), 1.0, margins=(self.dp(24), 0, 0, 0)))
+        else:
+            holder = FrameLayout(self.ctx)
+            holder.setClipChildren(False)
+            line.addView(holder, self._llp(0, self.dp(44), 1.0, margins=(self.dp(8), 0, 0, 0)))
+        col.addView(line, self._llp(-1, -2))
+        if top:
+            sub = tl("Выше уровня нет · рекорд %d") % max(best, n)
+        else:
+            sub = tl("до «{name}» {left} · рекорд {best}").format(name=tier_name(tier + 1), left=STREAK_TIERS[tier + 1][0] - n, best=best)
+        col.addView(self._text(sub, 12, dim, "medium"), self._llp(-1, -2))
+        box.addView(col, self._lp(-1, -1))
+        plus = self._text("+1", 15, hi, "black", center=True)
         plus.setAlpha(jfloat(0.0))
         box.addView(plus, self._lp(self.dp(48), self.dp(24), 53, (0, self.dp(10), self.dp(14), 0)))
-        self._add(box, h=self.dp(96), top=28)
+        self._add(box, h=self.dp(100), top=10)
+        if holder is not None:
+            self._drift_bubbles(holder)
         # what changed since the last look
         if fill is not None:
             start = self._streak_frac if (self._streak_frac is not None and prev_n is not None and n >= prev_n
@@ -1170,27 +1375,54 @@ class WaveScreen:
             fill.animate().scaleX(jfloat(frac)).setStartDelay(jlong(120)).setDuration(jlong(650)).setInterpolator(DecelerateInterpolator(jfloat(1.5))).start()
         self._streak_frac = frac
         if prev_n is None:
-            emblem.setScaleX(jfloat(0.4))
-            emblem.setScaleY(jfloat(0.4))
-            emblem.setRotation(jfloat(-40.0))
-            emblem.animate().scaleX(jfloat(1.0)).scaleY(jfloat(1.0)).rotation(jfloat(0.0)).setDuration(jlong(480)).setInterpolator(OvershootInterpolator(jfloat(2.2))).start()
+            box.setAlpha(jfloat(0.0))
+            box.setTranslationY(jfloat(float(self.dp(10))))
+            box.animate().alpha(jfloat(1.0)).translationY(jfloat(0.0)).setStartDelay(jlong(80)).setDuration(jlong(380)).start()
         elif n > prev_n:
-            num.setTranslationY(jfloat(float(self.dp(12))))
+            num.setTranslationY(jfloat(float(self.dp(14))))
             num.setAlpha(jfloat(0.0))
             num.animate().translationY(jfloat(0.0)).alpha(jfloat(1.0)).setDuration(jlong(320)).start()
             plus.setAlpha(jfloat(1.0))
             plus.animate().alpha(jfloat(0.0)).translationY(jfloat(-float(self.dp(22)))).setDuration(jlong(900)).start()
             if streak_tier(prev_n) < tier:
-                emblem.setRotation(jfloat(-180.0))
-                emblem.animate().rotation(jfloat(0.0)).setDuration(jlong(650)).setInterpolator(OvershootInterpolator(jfloat(2.0))).start()
-            else:
-                emblem.setScaleX(jfloat(1.25))
-                emblem.setScaleY(jfloat(1.25))
-                emblem.animate().scaleX(jfloat(1.0)).scaleY(jfloat(1.0)).setDuration(jlong(380)).setInterpolator(OvershootInterpolator(jfloat(3.0))).start()
+                box.setScaleX(jfloat(1.05))
+                box.setScaleY(jfloat(1.05))
+                box.animate().scaleX(jfloat(1.0)).scaleY(jfloat(1.0)).setDuration(jlong(520)).setInterpolator(OvershootInterpolator(jfloat(2.4))).start()
             if top:
                 ui(lambda: self._bubbles(box), 80)
         elif n < prev_n:
             num.animate().translationX(jfloat(float(self.dp(5)))).setDuration(jlong(400)).setInterpolator(CycleInterpolator(jfloat(2.5))).start()
+    def _drift_bubbles(self, holder, count=6):
+        """Tsunami: a few bubbles keep drifting up next to the count while the screen is open."""
+        try:
+            import random as _r
+            from android.widget import ImageView
+            from android.animation import ObjectAnimator, ValueAnimator
+            from android.view.animation import LinearInterpolator
+            bmp = wave_asset("bubble.png")
+            rnd = _r.Random(7)
+            for i in range(count):
+                s = self.dp(6 + rnd.random() * 9)
+                if bmp is not None:
+                    v = ImageView(self.ctx)
+                    v.setScaleType(ImageView.ScaleType.FIT_XY)
+                    v.setImageBitmap(bmp)
+                else:
+                    from android.view import View
+                    v = View(self.ctx)
+                    v.setBackground(self._round(_with_alpha(0xFF9ED4F2, 0.2), 0, oval=True, stroke=(max(1, self.dp(1)), _with_alpha(0xFF9ED4F2, 0.9))))
+                holder.addView(v, self._lp(s, s, 83, (int(self.dp(4) + rnd.random() * self.dp(70)), 0, 0, 0)))
+                ms = int(2600 + rnd.random() * 1800)
+                for prop, a, b in (("translationY", float(self.dp(6)), -float(self.dp(40))), ("alpha", 0.0, 0.9)):
+                    an = ObjectAnimator.ofFloat(v, prop, jarray(jfloat)([a, b] if prop == "translationY" else [0.0, 0.9, 0.0]))
+                    an.setDuration(jlong(ms))
+                    an.setStartDelay(jlong(int(rnd.random() * 1800)))
+                    an.setRepeatCount(ValueAnimator.INFINITE)
+                    an.setInterpolator(LinearInterpolator())
+                    an.start()
+                    self.pulses.append(an)
+        except Exception:
+            wlog_exc("wave screen drift bubbles")
     def _bubbles(self, box, count=14):
         """Tsunami +1: bubbles rise from the deep in a zigzag and fade near the surface (overlay drawables moved by
         native animators, removed afterwards)."""
