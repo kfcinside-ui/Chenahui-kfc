@@ -2,7 +2,7 @@ __id__ = "my_wave"
 __name__ = "Моя волна · My Wave"
 __description__ = "Бесконечная персональная волна во встроенном плеере Telegram — как «Моя волна» в Яндекс Музыке.\n\n• Треки из выбранных вами каналов и из Избранного\n• Учится на прослушиваниях: дослушали — плюс, пропустили в начале — минус\n• Настроения: грустное, бодрое, спокойное, мрачное\n• Характер волны открывается, когда она узнает ваш вкус\n• Похожие исполнители из Deezer, по желанию из Last.fm\n• Скробблинг в Last.fm (включается в настройках)\n\nЗапуск: три точки на экране чатов или боковое меню → «Моя волна», либо меню ⋮ плеера. Каналы добавляются в настройках плагина или через ⋮ в самом канале. Интерфейс подстраивается под язык приложения или системы (русский или английский).\n\n———\n\nAn endless personal wave in Telegram's built-in player, inspired by My Vibe in Yandex Music.\n\n• Tracks from channels you choose and from Saved Messages\n• Learns from your listening: a track played to the end is a plus, a track skipped early is a minus\n• Moods: sad, energetic, calm, dark\n• Wave characters unlock once the wave learns your taste\n• Similar artists from Deezer, or from Last.fm if you want\n• Last.fm scrobbling (turn it on in the settings)\n\nTo start: the three dots on the chats screen or the side menu → “My Wave”, or the player's ⋮ menu. Add channels in the plugin settings or via ⋮ inside the channel. The interface follows the app or system language (Russian or English)."
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.8.2"
+__version__ = "1.9.0"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -454,6 +454,7 @@ EN = {
     "Треков в каталоге": "Tracks in the catalog",
     "Каналов-источников": "Source channels",
     "Прослушано": "Listened",
+    "Свайп через волну": "Swipe through the wave",
     "всё подряд": "a bit of everything",
     "энергия и драйв": "energy and drive",
     "фон и отдых": "background and rest",
@@ -2476,6 +2477,25 @@ class _TabsHook(MethodHook):
             self.plugin._tab_attach(param.thisObject)
         except Exception:
             wlog_exc("tab hook")
+class _PagerAnimHook(MethodHook):
+    """MainTabsActivity.onViewPagerTabAnimationUpdate(manual): every frame of a page swipe under the tabs."""
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+    def after_hooked_method(self, param):
+        try:
+            self.plugin._pager_anim(param.thisObject, bool(param.args[0]))
+        except Exception:
+            wlog_exc("pager anim")
+class _PagerEndHook(MethodHook):
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+    def after_hooked_method(self, param):
+        try:
+            self.plugin._pager_end(param.thisObject)
+        except Exception:
+            wlog_exc("pager end")
 class _M3MenuHook(MethodHook):
     def __init__(self, plugin):
         super().__init__()
@@ -3171,7 +3191,8 @@ class WaveScreen:
     # ---- lifecycle
     def is_open(self):
         return self.open
-    def show(self):
+    def show(self, follow=False):
+        """follow=True: opened by a swipe between the bottom pages; the caller moves it with the finger."""
         from android.widget import FrameLayout, ScrollView, LinearLayout
         from org.telegram.messenger import AndroidUtilities
         self.color = _mood_color(self.p.engine)
@@ -3201,17 +3222,19 @@ class WaveScreen:
         self.open = True
         self.refresh(force=True)
         self._start_background()
-        self._select_tab(True)
-        root.setAlpha(jfloat(0.0))
-        root.setTranslationY(jfloat(float(self.dp(24))))
-        root.animate().alpha(jfloat(1.0)).translationY(jfloat(0.0)).setDuration(jlong(260)).start()
+        if not follow:
+            self._select_tab(True)
+            root.setAlpha(jfloat(0.0))
+            root.setTranslationY(jfloat(float(self.dp(24))))
+            root.animate().alpha(jfloat(1.0)).translationY(jfloat(0.0)).setDuration(jlong(260)).start()
         self._start_tick()
-    def close(self, direction=0):
+    def close(self, direction=0, instant=False):
         if not self.open:
             return
         self.open = False
         self._stop_tick()
-        self._select_tab(False)
+        if not instant:
+            self._select_tab(False)
         root = self.root
         def gone():
             self._stop_background()
@@ -3220,6 +3243,9 @@ class WaveScreen:
                 self.host.removeView(root)
             except Exception:
                 wlog_exc("wave screen remove")
+        if instant:
+            gone()
+            return
         try:
             if direction:
                 w = float(root.getWidth() or self.dp(400))
@@ -4591,6 +4617,17 @@ class MyWavePlugin(BasePlugin):
                 self.hook_method(m, _TabsHook(self))
             except Exception as e:
                 res = tl("нет (%s)") % e
+        if res == "ok":
+            try:
+                m = cls.getDeclaredMethod("onViewPagerTabAnimationUpdate", Boolean.TYPE)
+                m.setAccessible(True)
+                self.hook_method(m, _PagerAnimHook(self))
+                m = cls.getDeclaredMethod("onViewPagerScrollEnd")
+                m.setAccessible(True)
+                self.hook_method(m, _PagerEndHook(self))
+                self.hook_status["Свайп через волну"] = "ok"
+            except Exception as e:
+                self.hook_status["Свайп через волну"] = tl("нет (%s)") % e
         # the bar is usually on screen already when the plugin loads: look for it a few times
         for delay in (500, 1500, 4000, 9000):
             ui(self._tab_attach_current, delay)
@@ -5930,6 +5967,73 @@ class MyWavePlugin(BasePlugin):
                 bld.dismiss()
             b.set_neutral_button(tl("Копировать"), _copy)
         b.show()
+    # ---- the wave as a page between the first two pages under the tabs (Чаты -> Волна -> Настройки)
+    def _jfield(self, obj, name):
+        k = obj.getClass()
+        while k is not None:
+            try:
+                f = k.getDeclaredField(name)
+                f.setAccessible(True)
+                return f.get(obj)
+            except Exception:
+                k = k.getSuperclass()
+        return None
+    def _wave_pair(self):
+        return next(((b, t) for b, t in getattr(self, "_tabs", []) if t.getParent() is not None), None)
+    def _pager_anim(self, act, manual):
+        """A finger drag between page 0 (Чаты) and page 1 (the one after «Волна») pulls the wave screen in
+        with the finger, as if it were the page in between. Taps on tabs (manual) still go straight there."""
+        sess = getattr(self, "_swipe_sess", None)
+        if manual and sess is None:
+            return
+        vp = self._jfield(act, "viewPager")
+        if vp is None:
+            return
+        pos = float(vp.getPositionAnimated())
+        if sess is None:
+            if not self.get_setting("main_tab", True):
+                return
+            scr = getattr(self, "_screen", None)
+            if scr is not None and scr.is_open():
+                return
+            cur = int(vp.getCurrentPosition())
+            if cur not in (0, 1) or (cur == 0 and pos <= 0.002) or (cur == 1 and pos >= 0.998):
+                return
+            pair = self._wave_pair()
+            if pair is None:
+                return
+            wrapper = pair[0].getParent()
+            host = wrapper.getParent() if wrapper is not None else None
+            if host is None:
+                return
+            scr = WaveScreen(self, host, pair[0], pair[1])
+            scr.show(follow=True)
+            self._screen = scr
+            sess = self._swipe_sess = {"from": cur, "screen": scr, "w": float(host.getWidth() or 1)}
+        scr = sess["screen"]
+        if not scr.is_open() or scr.root is None:
+            return
+        f = max(0.0, min(1.0, pos))
+        w = sess["w"]
+        tx = w * (1.0 - f) if sess["from"] == 0 else -w * f
+        scr.root.setTranslationX(jfloat(tx))
+    def _pager_end(self, act):
+        sess = getattr(self, "_swipe_sess", None)
+        scr = getattr(self, "_screen", None)
+        if sess is None:
+            if scr is not None and scr.is_open():
+                scr._select_tab(True)
+            return
+        self._swipe_sess = None
+        scr = sess["screen"]
+        vp = self._jfield(act, "viewPager")
+        cur = int(vp.getCurrentPosition()) if vp is not None else sess["from"]
+        keep = (sess["from"] == 0 and cur == 1) or (sess["from"] == 1 and cur == 0)
+        if keep and scr.is_open():
+            scr.root.animate().translationX(jfloat(0.0)).setDuration(jlong(120)).start()
+            scr._select_tab(True)
+        else:
+            scr.close(instant=True)
     def ui_wave_screen(self, *args):
         """The «Волна» tab: the full-screen wave, under the app's bottom tabs; a second tap closes it."""
         scr = getattr(self, "_screen", None)
