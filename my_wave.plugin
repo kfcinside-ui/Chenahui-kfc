@@ -2,7 +2,7 @@ __id__ = "my_wave"
 __name__ = "Моя волна · My Wave"
 __description__ = "Бесконечная персональная волна во встроенном плеере Telegram — как «Моя волна» в Яндекс Музыке.\n\n• Треки из выбранных вами каналов и из Избранного\n• Учится на прослушиваниях: дослушали — плюс, пропустили в начале — минус\n• Настроения: грустное, бодрое, спокойное, мрачное\n• Характер волны открывается, когда она узнает ваш вкус\n• Похожие исполнители из Deezer, по желанию из Last.fm\n• Скробблинг в Last.fm (включается в настройках)\n\nЗапуск: три точки на экране чатов или боковое меню → «Моя волна», либо меню ⋮ плеера. Каналы добавляются в настройках плагина или через ⋮ в самом канале. Интерфейс подстраивается под язык приложения или системы (русский или английский).\n\n———\n\nAn endless personal wave in Telegram's built-in player, inspired by My Vibe in Yandex Music.\n\n• Tracks from channels you choose and from Saved Messages\n• Learns from your listening: a track played to the end is a plus, a track skipped early is a minus\n• Moods: sad, energetic, calm, dark\n• Wave characters unlock once the wave learns your taste\n• Similar artists from Deezer, or from Last.fm if you want\n• Last.fm scrobbling (turn it on in the settings)\n\nTo start: the three dots on the chats screen or the side menu → “My Wave”, or the player's ⋮ menu. Add channels in the plugin settings or via ⋮ inside the channel. The interface follows the app or system language (Russian or English)."
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.8.0"
+__version__ = "1.8.1"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -3418,24 +3418,116 @@ class WaveScreen:
             wlog_exc("wave screen cover")
         return box
     def _open_player(self):
-        """Opens the app's own player the way a tap on the mini player above the chats does: finds that mini
-        player (FragmentContextView) and clicks it, so it is exactly the player you normally get."""
+        """Opens exteraGram's own player (MusicPlayerSheet) directly: a static show/open method or a constructor
+        it has, found at run time; then the mini player above the chats as a fallback. What the sheet offers is
+        written to Diagnostics when nothing works, so the right call can be fixed from there."""
+        if self._player_direct():
+            return
+        if self._player_by_tap():
+            return
+        try:
+            self.p.hook_status["Плеер по обложке"] = self._player_clues()
+        except Exception:
+            pass
+        toast_info(tl("Откройте плеер с мини-плеера над чатами"))
+    def _player_args(self, types):
+        """Values for a parameter list from what is at hand, or None if some type can not be supplied."""
+        frag = get_last_fragment()
+        act = frag.getParentActivity() if frag is not None else None
+        out = []
+        for t in types:
+            name = str(t.getName())
+            if name in ("android.content.Context", "android.app.Activity") or name.endswith("LaunchActivity"):
+                if act is None:
+                    return None
+                out.append(act)
+            elif name.endswith("BaseFragment") or name.endswith("ChatActivity") or name.endswith("DialogsActivity"):
+                if frag is None or not t.isInstance(frag):
+                    return None
+                out.append(frag)
+            elif name.endswith("ResourcesProvider"):
+                out.append(None)
+            elif name == "boolean":
+                out.append(False)
+            else:
+                return None
+        return out
+    def _player_direct(self):
+        try:
+            cls = java_class(M3_CLASS)
+            if cls is None:
+                return False
+            mod = java_class("java.lang.reflect.Modifier")
+            try:
+                f = cls.getDeclaredField("instance")
+                f.setAccessible(True)
+                inst = f.get(None)
+                if inst is not None and bool(inst.isShowing()):
+                    return True
+            except Exception:
+                pass
+            for m in cls.getDeclaredMethods():
+                name = str(m.getName())
+                if not mod.isStatic(m.getModifiers()) or name.lower() not in ("show", "open", "showplayer", "openplayer", "present", "showsheet"):
+                    continue
+                args = self._player_args(list(m.getParameterTypes()))
+                if args is None:
+                    continue
+                m.setAccessible(True)
+                m.invoke(None, *args)
+                return True
+            for c in cls.getDeclaredConstructors():
+                args = self._player_args(list(c.getParameterTypes()))
+                if args is None:
+                    continue
+                c.setAccessible(True)
+                sheet = c.newInstance(*args)
+                sheet.show()
+                return True
+        except Exception:
+            wlog_exc("open player direct")
+        return False
+    def _player_by_tap(self):
+        """Clicks the mini player above the chats: Telegram's FragmentContextView or exteraGram's own mini player."""
         try:
             stack, seen = [self.host.getRootView()], 0
+            hit = None
             while stack and seen < 5000:
                 v = stack.pop()
                 seen += 1
                 try:
-                    if str(v.getClass().getName()).endswith("FragmentContextView") and bool(v.isShown()) and int(v.getHeight()) > 0:
-                        v.performClick()
-                        return
+                    if v.equals(self.root):
+                        continue
+                    name = str(v.getClass().getName())
+                    if bool(v.isShown()) and int(v.getHeight()) > 0 and bool(v.isClickable()) and (
+                            name.endswith("FragmentContextView") or (".player.mini." in name)):
+                        hit = v
+                        break
                     for i in range(int(v.getChildCount())):
                         stack.append(v.getChildAt(i))
                 except Exception:
                     continue
+            if hit is not None:
+                hit.performClick()
+                return True
         except Exception:
-            wlog_exc("open player")
-        toast_info(tl("Откройте плеер с мини-плеера над чатами"))
+            wlog_exc("open player tap")
+        return False
+    def _player_clues(self):
+        try:
+            cls = java_class(M3_CLASS)
+            if cls is None:
+                return tl("класс не найден")
+            mod = java_class("java.lang.reflect.Modifier")
+            parts = []
+            for c in cls.getDeclaredConstructors():
+                parts.append("new(" + ", ".join(str(t.getSimpleName()) for t in c.getParameterTypes()) + ")")
+            for m in cls.getDeclaredMethods():
+                if mod.isStatic(m.getModifiers()):
+                    parts.append(str(m.getName()) + "(" + ", ".join(str(t.getSimpleName()) for t in m.getParameterTypes()) + ")")
+            return "; ".join(parts[:14]) or "-"
+        except Exception as e:
+            return tl("ошибка: %s") % e
     def _toggle_play(self):
         from org.telegram.messenger import MediaController
         mc = MediaController.getInstance()
