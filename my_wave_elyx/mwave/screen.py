@@ -2007,9 +2007,21 @@ def meme_ready():
         from android.os import Build
         if int(Build.VERSION.SDK_INT) < 28:
             return False
-        return elyx_asset("wave/meme.webp") is not None and elyx_asset("wave/meme.m4a") is not None
+        return all(any(elyx_asset(n)) for n in ("wave/meme.webp", "wave/meme.m4a"))
     except Exception:
         return False
+
+
+def _asset_path(name, act):
+    path, data = elyx_asset(name)
+    if path:
+        return path
+    out = os.path.join(str(act.getCacheDir().getAbsolutePath()), "my_wave_" + name.replace("/", "_"))
+    if not os.path.exists(out) or os.path.getsize(out) != len(data):
+        with open(out + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(out + ".tmp", out)
+    return out
 
 
 def play_meme(act, done):
@@ -2054,9 +2066,9 @@ def play_meme(act, done):
         from android_utils import OnClickListener
         from java.io import File
         from org.telegram.messenger import MediaController
-        img, snd = elyx_asset("wave/meme.webp"), elyx_asset("wave/meme.m4a")
+        img, snd = _asset_path("wave/meme.webp", act), _asset_path("wave/meme.m4a", act)
         decor = act.getWindow().getDecorView()
-        drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(File(img.path_str)))
+        drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(File(img)))
         try:
             drawable.setRepeatCount(0)
         except Exception:
@@ -2066,7 +2078,7 @@ def play_meme(act, done):
         if cur is not None and not bool(mc.isMessagePaused()):
             mc.pauseMessage(cur)
         mp = MediaPlayer()
-        mp.setDataSource(snd.path_str)
+        mp.setDataSource(snd)
         mp.prepare()
         state["mp"] = mp
         root = FrameLayout(act)
