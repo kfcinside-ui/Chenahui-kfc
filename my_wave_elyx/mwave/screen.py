@@ -109,7 +109,6 @@ class WaveScreen:
         self.open = False
         self.prev_tab = None
         self._keep = []
-        self._touch = None
         self.sec = {}
         self._pulse_lists = {"head": [], "vibes": [], "streak": []}
         self._target = None
@@ -127,57 +126,7 @@ class WaveScreen:
         self._vib_click = None
         self._cf_cache = {}
         self._dome_cs = {}
-        self._swiped = False
-        self._sw = None
         self._streak_frac = None
-    def _make_touch(self):
-        from java import jclass, dynamic_proxy
-        screen = self
-        class _Touch(dynamic_proxy(jclass("android.view.View$OnTouchListener"))):
-            def onTouch(self, v, e):
-                try:
-                    screen._on_touch(e)
-                except Exception:
-                    pass
-                return False
-        self._touch = _Touch()
-    def _on_touch(self, e):
-        act = int(e.getActionMasked())
-        x, y = float(e.getRawX()), float(e.getRawY())
-        if act == 0:
-            self._sw = [x, y]
-            self._swiped = False
-        elif act == 2 and self._sw is not None and not self._swiped:
-            dx, dy = x - self._sw[0], y - self._sw[1]
-            if abs(dx) > self.dp(64) and abs(dx) > abs(dy) * 1.8:
-                self._swiped = True
-                self._sw = None
-                direction = 1 if dx > 0 else -1
-                ui(lambda: self.leave(direction))
-        elif act in (1, 3):
-            self._sw = None
-            if self._swiped:
-                ui(lambda: setattr(self, "_swiped", False), 300)
-    def _neighbour_tab(self, direction):
-        try:
-            tabs = []
-            for i in range(int(self.bar.getChildCount())):
-                c = self.bar.getChildAt(i)
-                if c is not None and str(c.getClass().getName()).endswith("GlassTabView") and int(c.getVisibility()) == 0:
-                    tabs.append(c)
-            idx = next(i for i, t in enumerate(tabs) if t.equals(self.tab))
-            j = idx - 1 if direction > 0 else idx + 1
-            return tabs[j] if 0 <= j < len(tabs) else None
-        except Exception:
-            return None
-    def leave(self, direction):
-        if not self.open:
-            return
-        target = self._neighbour_tab(direction)
-        self.close(direction)
-        if target is not None:
-            ui(target.performClick, 60)
-
     def dp(self, v):
         from org.telegram.messenger import AndroidUtilities
         return int(AndroidUtilities.dp(float(v)))
@@ -230,13 +179,9 @@ class WaveScreen:
         except Exception:
             pass
         return tv
-    def _click(self, view, fn, refresh=True, swipe=True):
+    def _click(self, view, fn, refresh=True):
         from android_utils import OnClickListener
-        if swipe and getattr(self, "_touch", None) is not None:
-            view.setOnTouchListener(self._touch)
         def handler(v):
-            if self._swiped:
-                return
             try:
                 v.animate().cancel()
                 v.setScaleX(jfloat(0.94))
@@ -603,8 +548,6 @@ class WaveScreen:
             self.sec["streak"] = box
             scroll.addView(content, self._lp(-1, -2))
             root.addView(scroll, self._lp(-1, -1))
-            self._make_touch()
-            scroll.setOnTouchListener(self._touch)
             self.root, self.content = root, content
         root = self.root
         try:
@@ -903,80 +846,44 @@ class WaveScreen:
         self._seeking = False
         self._seek_frac = 0.0
         self._cap_listen(cap)
-        came = getattr(self, "_slide_from", None)
-        if came is not None and time.time() - came[1] < 4:
-            self._slide_from = None
-            title.setTranslationX(jfloat(float(self.dp(70) * (1 if came[0] < 0 else -1))))
-            title.setAlpha(jfloat(0.0))
-            title.animate().translationX(jfloat(0.0)).alpha(jfloat(1.0)).setDuration(jlong(220)).start()
         return cap
     def _cap_listen(self, cap):
         from java import jclass, dynamic_proxy
-        from android.os import Handler, Looper
-        from android_utils import R as JRunnable
         screen = self
-        st = {"x0": 0.0, "y0": 0.0, "x": 0.0, "mode": None, "lx": 0.0, "lt": 0.0, "vx": 0.0}
-        handler = Handler(Looper.getMainLooper())
-
-        def hold():
-            if st["mode"] is None and screen._cap is cap and screen.open:
-                st["mode"] = "seek"
-                screen._seeking = True
-                try:
-                    cap.performHapticFeedback(0)
-                    cap.getParent().requestDisallowInterceptTouchEvent(True)
-                except Exception:
-                    pass
-                screen._seek_preview(st["x"])
-        runner = JRunnable(hold)
+        st = {"x0": 0.0, "y0": 0.0, "mode": None}
 
         class _Touch(dynamic_proxy(jclass("android.view.View$OnTouchListener"))):
             def onTouch(self, v, e):
                 try:
-                    return screen._cap_touch(v, e, st, handler, runner)
+                    return screen._cap_touch(v, e, st)
                 except Exception:
                     wlog_exc("capsule touch")
                     return False
-        self._cap_keep = (runner, _Touch())
-        cap.setOnTouchListener(self._cap_keep[1])
-    def _cap_touch(self, v, e, st, handler, runner):
+        self._cap_keep = _Touch()
+        cap.setOnTouchListener(self._cap_keep)
+    def _cap_touch(self, v, e, st):
         act = int(e.getActionMasked())
         rx, ry = float(e.getRawX()), float(e.getRawY())
-        st["x"] = float(e.getX())
-        now = time.time()
-        w = float(v.getWidth() or 1)
         if act == 0:
-            st.update(x0=rx, y0=ry, mode=None, lx=rx, lt=now, vx=0.0)
-            handler.postDelayed(runner, jlong(300))
+            st.update(x0=rx, y0=ry, mode=None)
             return True
         if act == 2:
-            dt = now - st["lt"]
-            if dt > 0:
-                st["vx"] = (rx - st["lx"]) / dt
-            st["lx"], st["lt"] = rx, now
             dx, dy = rx - st["x0"], ry - st["y0"]
-            if st["mode"] == "seek":
-                self._seek_preview(st["x"])
-                return True
-            if st["mode"] is None and max(abs(dx), abs(dy)) > self.dp(8):
-                handler.removeCallbacks(runner)
-                if abs(dx) > abs(dy):
-                    st["mode"] = "swipe"
+            if st["mode"] is None and max(abs(dx), abs(dy)) > self.dp(6):
+                if abs(dx) >= abs(dy):
+                    st["mode"] = "seek"
+                    self._seeking = True
                     try:
                         v.getParent().requestDisallowInterceptTouchEvent(True)
                     except Exception:
                         pass
                 else:
                     st["mode"] = "scroll"
-            if st["mode"] == "swipe":
-                t = self._cap_title
-                t.setTranslationX(jfloat(dx))
-                t.setAlpha(jfloat(max(0.15, 1.0 - abs(dx) / w)))
+            if st["mode"] == "seek":
+                self._seek_preview(float(e.getX()))
             return True
         if act in (1, 3):
-            handler.removeCallbacks(runner)
             mode, st["mode"] = st["mode"], None
-            dx = rx - st["x0"]
             if mode == "seek":
                 if act == 1:
                     try:
@@ -984,15 +891,8 @@ class WaveScreen:
                     except Exception:
                         wlog_exc("seek")
                 self._end_seek()
-            elif mode == "swipe":
-                quick = abs(dx) > 0.08 * w and abs(st["vx"]) > self.dp(500) and st["vx"] * dx > 0
-                if act == 1 and (abs(dx) > 0.28 * w or quick):
-                    self._swipe_track(-1 if dx < 0 else 1, w)
-                else:
-                    self._cap_title.animate().translationX(jfloat(0.0)).alpha(jfloat(1.0)).setDuration(jlong(180)).start()
             elif act == 1 and mode is None:
                 self._open_player()
-            return True
         return True
     def _seek_preview(self, x):
         fill = self._cap_fill
@@ -1007,24 +907,6 @@ class WaveScreen:
         self._cap_title.setText(self._cap_text)
         self._cap_v = int(self._seek_frac * 1000)
         ui(lambda: setattr(self, "_seeking", False), 500)
-    def _swipe_track(self, direction, w):
-        t = self._cap_title
-        t.animate().translationX(jfloat(w * direction)).alpha(jfloat(0.0)).setDuration(jlong(160)).start()
-        self._slide_from = (direction, time.time())
-        try:
-            if direction < 0:
-                self.p.action_next()
-            else:
-                self.p.action_prev(track=True)
-        except Exception:
-            wlog_exc("capsule swipe")
-
-        def back():
-            if self._cap_title is t:
-                self._slide_from = None
-                t.setTranslationX(jfloat(-w * direction * 0.4))
-                t.animate().translationX(jfloat(0.0)).alpha(jfloat(1.0)).setDuration(jlong(220)).start()
-        ui(back, 900)
     def _sync_progress(self):
         fill = getattr(self, "_cap_fill", None)
         if fill is None or getattr(self, "_seeking", False):
@@ -1254,12 +1136,10 @@ class WaveScreen:
         label = self._text(tl("Запустить волну"), 16, _sgn(0xFF0A0A10), "bold", center=True)
         label.setPadding(self.dp(28), 0, self.dp(28), 0)
         box.addView(label, self._lp(-2, -1, 17))
-        if getattr(self, "_touch", None) is not None:
-            box.setOnTouchListener(self._touch)
         box.setOnClickListener(OnClickListener(lambda v: self._launch(box, label)))
         return box
     def _launch(self, box, label):
-        if self._swiped or getattr(self, "_morph", None) is not None:
+        if getattr(self, "_morph", None) is not None:
             return
         p = self.p
         self._morph = box
@@ -1544,7 +1424,7 @@ class WaveScreen:
             cell.addView(self._text(tl(name), 14, _sgn(0xFFFFFFFF), "bold", center=True), self._llp(-2, -2, margins=(0, self.dp(2), 0, 0)))
             hint = self._text(tl(self.MOOD_HINTS.get(name, "")), 11, _with_alpha(0xFFFFFFFF, 0.55), center=True)
             cell.addView(hint, self._llp(-2, -2, margins=(0, self.dp(2), 0, 0)))
-            self._click(cell, lambda i=i: p._set_mode("mood", i), swipe=False)
+            self._click(cell, lambda i=i: p._set_mode("mood", i))
             row.addView(cell, self._llp(cell_w, -2))
             if sel:
                 for prop in ("scaleX", "scaleY"):
@@ -1590,8 +1470,6 @@ class WaveScreen:
             from android_utils import OnClickListener
 
             def handler(v):
-                if self._swiped:
-                    return
                 try:
                     idx = int(v.getTag())
                     it = self._vib_items[idx]
@@ -1892,7 +1770,7 @@ class WaveScreen:
                 chip = self._text(label, 17, _sgn(0xFF0A0A10) if selected else _sgn(0xFFFFFFFF), "medium", center=True)
                 chip.setBackground(self._round(_sgn(0xFFFFFFFF) if selected else _sgn(0xFF1C1C21), self.dp(28)))
                 chip.setPadding(self.dp(24), 0, self.dp(24), 0)
-                self._click(chip, fn, refresh=False, swipe=False)
+                self._click(chip, fn, refresh=False)
                 row.addView(chip, self._llp(-2, self.dp(56), margins=(0, 0, self.dp(8), 0)))
             hs.addView(row)
             box.addView(hs, self._llp(-1, -2))
@@ -1925,7 +1803,7 @@ class WaveScreen:
                 ring.addView(dot, self._lp(self.dp(68), self.dp(68), 17))
                 cell.addView(ring, self._llp(self.dp(80), self.dp(80)))
                 cell.addView(self._text(tl(MOODS[i][0]), 14, _sgn(0xFFFFFFFF), "medium", center=True, lines=2), self._llp(-1, -2, margins=(0, self.dp(4), 0, 0)))
-                self._click(cell, (lambda i=i: pick(m=True, mood=i)), refresh=False, swipe=False)
+                self._click(cell, (lambda i=i: pick(m=True, mood=i)), refresh=False)
                 grid.addView(cell, self._llp(0, -2, 1.0))
             for _ in range((-len(moods)) % 4):
                 grid.addView(View(box.getContext()), self._llp(0, 1, 1.0))
@@ -1934,7 +1812,7 @@ class WaveScreen:
             caption(tl("по языку"))
             chips([(tl("Русский") if l == "ru" else tl("Зарубежный"), l == cur_l, (lambda l=l: pick(l=True, lang=l))) for l in langs])
         reset = self._text(tl("Сбросить"), 16, _with_alpha(0xFFFFFFFF, 0.45), "medium", center=True)
-        self._click(reset, lambda: (p._set_vibe(""), ui(self._render_customize, 60)), refresh=False, swipe=False)
+        self._click(reset, lambda: (p._set_vibe(""), ui(self._render_customize, 60)), refresh=False)
         box.addView(reset, self._llp(-1, self.dp(48), margins=(0, self.dp(22), 0, 0)))
     def _wave_icon(self, lines, size, color):
         import math as _m

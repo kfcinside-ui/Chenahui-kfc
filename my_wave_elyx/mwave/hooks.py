@@ -102,15 +102,6 @@ class _TabsHook(MethodHook):
             self.plugin._tab_attach(param.thisObject)
         except Exception:
             wlog_exc("tab hook")
-class _PagerAnimHook(MethodHook):
-    def __init__(self, plugin):
-        super().__init__()
-        self.plugin = plugin
-    def after_hooked_method(self, param):
-        try:
-            self.plugin._pager_anim(param.thisObject, bool(param.args[0]))
-        except Exception:
-            wlog_exc("pager anim")
 class _PagerEndHook(MethodHook):
     def __init__(self, plugin):
         super().__init__()
@@ -138,7 +129,6 @@ __all__ = [
     '_AlertTitleHook',
     '_AlertClickHook',
     '_TabsHook',
-    '_PagerAnimHook',
     '_PagerEndHook',
     '_M3MenuHook',
 ]

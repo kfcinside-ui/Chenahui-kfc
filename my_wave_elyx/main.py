@@ -408,15 +408,11 @@ class MyWavePlugin(BasePlugin):
                 res = tl("нет (%s)") % e
         if res == "ok":
             try:
-                m = cls.getDeclaredMethod("onViewPagerTabAnimationUpdate", Boolean.TYPE)
-                m.setAccessible(True)
-                self.hook_method(m, _PagerAnimHook(self))
                 m = cls.getDeclaredMethod("onViewPagerScrollEnd")
                 m.setAccessible(True)
                 self.hook_method(m, _PagerEndHook(self))
-                self.hook_status["Свайп через волну"] = "ok"
-            except Exception as e:
-                self.hook_status["Свайп через волну"] = tl("нет (%s)") % e
+            except Exception:
+                wlog_exc("pager end hook")
         for delay in (0, 200, 500, 1000, 2000, 4000, 9000):
             ui(self._tab_attach_current, delay)
         return res
@@ -1608,28 +1604,6 @@ class MyWavePlugin(BasePlugin):
             self.net_q.submit("sim_" + ak, lambda: self._safe_net(lambda: self.sim.fetch_similar(meta["a"])))
         if self.active:
             self._invalidate_tentative()
-    def action_next(self):
-        MediaController.getInstance().playNextMessage()
-    def action_prev(self, track=False):
-        mc = MediaController.getInstance()
-        mo = mc.getPlayingMessageObject()
-        if mo is None:
-            return
-        try:
-            sec = int(mo.audioProgressSec)
-        except Exception:
-            sec = 0
-        key = mo_key(mo)
-        if ((track or sec <= 5) and self.active and self._is_wave_key(key) and 0 < self.ptr < len(self.timeline)
-                and self.timeline[self.ptr].pk == key):
-            item = self.timeline[self.ptr - 1]
-            try:
-                item.mo.resetPlayingProgress()
-            except Exception:
-                pass
-            self._play_item(item)
-            return
-        mc.seekToProgress(mo, jfloat(0.0))
     def seek_to(self, frac):
         mc = MediaController.getInstance()
         mo = mc.getPlayingMessageObject()
@@ -1907,70 +1881,10 @@ class MyWavePlugin(BasePlugin):
             return None
     def _wave_pair(self):
         return next(((b, t) for b, t in getattr(self, "_tabs", []) if t.getParent() is not None), None)
-    def _pager_anim(self, act, manual):
-        sess = getattr(self, "_swipe_sess", None)
-        if manual and sess is None:
-            return
-        vp = self._jfield(act, "viewPager")
-        if vp is None:
-            return
-        pos = float(vp.getPositionAnimated())
-        if sess is None:
-            if not self.get_setting("main_tab", True):
-                return
-            scr = getattr(self, "_screen", None)
-            if scr is not None and scr.is_open():
-                if scr.alive():
-                    return
-                scr.drop()
-                self._screen = None
-            cur = int(vp.getCurrentPosition())
-            if cur not in (0, 1) or (cur == 0 and pos <= 0.002) or (cur == 1 and pos >= 0.998):
-                return
-            pair = self._wave_pair()
-            if pair is None:
-                return
-            wrapper = pair[0].getParent()
-            host = wrapper.getParent() if wrapper is not None else None
-            if host is None:
-                return
-            if scr is None or not scr.can_reuse(host, pair[0], pair[1]):
-                if scr is not None:
-                    scr.drop()
-                scr = WaveScreen(self, host, pair[0], pair[1])
-            try:
-                scr.show(follow=True)
-            except Exception as e:
-                wlog_exc("wave screen swipe")
-                scr.drop()
-                self.hook_status["Экран волны"] = tl("ошибка: %s") % ("%s: %s" % (type(e).__name__, e))
-                return
-            self._screen = scr
-            sess = self._swipe_sess = {"from": cur, "screen": scr, "w": float(host.getWidth() or 1)}
-        scr = sess["screen"]
-        if not scr.is_open() or scr.root is None:
-            return
-        f = max(0.0, min(1.0, pos))
-        w = sess["w"]
-        tx = w * (1.0 - f) if sess["from"] == 0 else -w * f
-        scr.root.setTranslationX(jfloat(tx))
     def _pager_end(self, act):
-        sess = getattr(self, "_swipe_sess", None)
         scr = getattr(self, "_screen", None)
-        if sess is None:
-            if scr is not None and scr.is_open():
-                scr._select_tab(True)
-            return
-        self._swipe_sess = None
-        scr = sess["screen"]
-        vp = self._jfield(act, "viewPager")
-        cur = int(vp.getCurrentPosition()) if vp is not None else sess["from"]
-        keep = (sess["from"] == 0 and cur == 1) or (sess["from"] == 1 and cur == 0)
-        if keep and scr.is_open():
-            scr.root.animate().translationX(jfloat(0.0)).setDuration(jlong(120)).start()
+        if scr is not None and scr.is_open():
             scr._select_tab(True)
-        else:
-            scr.close(instant=True)
     def ui_wave_screen(self, *args):
         scr = getattr(self, "_screen", None)
         if scr is not None and scr.is_open():

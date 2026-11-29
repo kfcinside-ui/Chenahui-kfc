@@ -41,7 +41,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.1"
+VERSION = "2.3.2"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -452,7 +452,6 @@ EN = {
     "Треков в каталоге": "Tracks in the catalog",
     "Каналов-источников": "Source channels",
     "Прослушано": "Listened",
-    "Свайп через волну": "Swipe through the wave",
     "всё подряд": "a bit of everything",
     "энергия и драйв": "energy and drive",
     "фон и отдых": "background and rest",
