@@ -1,4 +1,3 @@
-"""My Wave: tg."""
 import hashlib
 import json
 import math
@@ -39,10 +38,10 @@ from org.telegram.messenger import (
     SharedConfig,
     UserConfig,
 )
-from .core import *  # noqa
-from .storage import *  # noqa
-from .net import *  # noqa
-from .engine import *  # noqa
+from .core import *
+from .storage import *
+from .net import *
+from .engine import *
 
 
 class TgError(Exception):

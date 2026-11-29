@@ -1,4 +1,3 @@
-"""My Wave: screen."""
 import hashlib
 import json
 import math
@@ -39,13 +38,13 @@ from org.telegram.messenger import (
     SharedConfig,
     UserConfig,
 )
-from .core import *  # noqa
-from .storage import *  # noqa
-from .net import *  # noqa
-from .engine import *  # noqa
-from .tg import *  # noqa
-from .hooks import *  # noqa
-from .panel import *  # noqa
+from .core import *
+from .storage import *
+from .net import *
+from .engine import *
+from .tg import *
+from .hooks import *
+from .panel import *
 
 
 EN.update({
@@ -64,12 +63,10 @@ EN.update({
 })
 WAVE_KEYS = {"Любое": "any", "Грустное": "sad", "Бодрое": "energetic", "Спокойное": "calm", "Мрачное": "dark"}
 def wave_asset(name):
-    """A picture of the new wave screen from the archive (assets/wave/), or None: then the old drawing is used."""
     return asset_bitmap("wave/" + name)
 WAVE_ASSETS = ["wave/" + n for n in (
     "bg_smoke_a.webp", "bg_smoke_b.webp", "spark.png", "bubble.png", "plate_deep.png", "vdome_body.png", "vdome_sheen.png",
     "glyph_any.png")]
-# The spark row's phrases: a new one with every new track. Empty: the row shows the mood and what it means.
 PHRASES = []
 MOOD_COLORS = {None: 0xFFB9BECB, "Грустное": 0xFF4A5CFF, "Бодрое": 0xFFFF7A1A, "Спокойное": 0xFF14BEC8, "Мрачное": 0xFF8A2EC0}
 SCREEN_BG = 0xFF06060A
@@ -92,10 +89,6 @@ def _mood_color(engine):
     except Exception:
         return _sgn(MOOD_COLORS[None])
 class WaveScreen:
-    """Full-screen «Моя волна» over the chats, under the app's bottom tabs (they stay visible).
-    A living background of soft colour blobs and smoky ribbons in the mood colour (bitmaps drawn once, moved by
-    native looping animators that run only while the screen is open), the playing artist big, the track controls,
-    moods as orbs, characters as tiles and the streak. Content is rebuilt only when what it shows changes."""
     TICK_MS = 700
     def __init__(self, plugin, host, bar, tab):
         self.p = plugin
@@ -137,7 +130,6 @@ class WaveScreen:
         self._swiped = False
         self._sw = None
         self._streak_frac = None
-    # ---- swipe left/right leaves the screen, like the pages under the bottom tabs
     def _make_touch(self):
         from java import jclass, dynamic_proxy
         screen = self
@@ -167,7 +159,6 @@ class WaveScreen:
             if self._swiped:
                 ui(lambda: setattr(self, "_swiped", False), 300)
     def _neighbour_tab(self, direction):
-        """The tab next to «Волна» on the side the finger came from: a right swipe goes to the tab on the left."""
         try:
             tabs = []
             for i in range(int(self.bar.getChildCount())):
@@ -186,7 +177,6 @@ class WaveScreen:
         self.close(direction)
         if target is not None:
             ui(target.performClick, 60)
-    # ---- helpers
 
     def dp(self, v):
         from org.telegram.messenger import AndroidUtilities
@@ -263,7 +253,6 @@ class WaveScreen:
         view.setOnClickListener(OnClickListener(handler))
         return view
     def _icon(self, kind, size, color):
-        """Small icons drawn on a canvas once: wave, heart, star, bolt, play, pause, close, gear, stop."""
         from android.graphics import Bitmap, Canvas, Paint, Path
         n = max(8, int(size))
         bmp = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
@@ -369,7 +358,6 @@ class WaveScreen:
         box.addView(iv, self._lp(-1, -1))
         self._click(box, fn, refresh)
         return box, iv
-    # ---- background
     def _glow_bitmap(self):
         from android.graphics import Bitmap, Canvas, Paint, RadialGradient, Shader
         n = 160
@@ -445,8 +433,6 @@ class WaveScreen:
     def _smoke_tint(self, col, i):
         return _mix(col, _sgn(0xFFFFFFFF), 0.62 if i == 0 else 0.5)
     def _build_background(self, root):
-        """Two layers of silk smoke (pictures from the archive), tinted with the mood colour; they drift and
-        breathe slowly while the screen is open. Without the pictures: the drawn blobs and ribbons."""
         a, b = wave_asset("bg_smoke_a.webp"), wave_asset("bg_smoke_b.webp")
         self.smoke = a is not None and b is not None
         if not self.smoke:
@@ -525,7 +511,6 @@ class WaveScreen:
             except Exception:
                 pass
     def _recolor(self, col):
-        """The blobs flow into the new mood colour."""
         if col == self.color:
             return
         from android.animation import ObjectAnimator
@@ -542,17 +527,14 @@ class WaveScreen:
                 iv.setColorFilter(jint(new))
             self.blobs[i] = (iv, new)
         self.color = col
-    # ---- lifecycle
     def is_open(self):
         return self.open
     def alive(self):
-        """The screen is really on the window (a re-created window leaves the old one detached)."""
         try:
             return self.root is not None and self.root.getParent() is not None and bool(self.root.isAttachedToWindow())
         except Exception:
             return False
     def drop(self):
-        """Forgets a screen that is broken or left behind: no animations, no view, not open, not reusable."""
         self.open = False
         self._vib_gen += 1
         for fn in (self._stop_tick, self._stop_background, self._stop_pulses):
@@ -567,7 +549,6 @@ class WaveScreen:
             pass
         self.root = None
     def _bottom_pad(self):
-        """Room under the content for the app's bottom tabs: from the top of the tab bar to the bottom of the screen."""
         try:
             a, b = jarray(jint)([0, 0]), jarray(jint)([0, 0])
             self.bar.getLocationOnScreen(a)
@@ -579,15 +560,12 @@ class WaveScreen:
             pass
         return self.dp(96)
     def can_reuse(self, host, bar, tab):
-        """The screen built before can be put back as it is: same window, same tab bar, same tab."""
         try:
             return (self.root is not None and not self.open and self.host.equals(host) and self.bar.equals(bar)
                     and self.tab.equals(tab) and self.tab.getParent() is not None)
         except Exception:
             return False
     def show(self, follow=False):
-        """follow=True: opened by a swipe between the bottom pages; the caller moves it with the finger. The views
-        are built once; reopening only puts them back and updates what changed."""
         from android.widget import FrameLayout, ScrollView, LinearLayout
         from android.view import View, ViewGroup
         from org.telegram.messenger import AndroidUtilities
@@ -601,10 +579,10 @@ class WaveScreen:
             scroll = ScrollView(self.ctx)
             scroll.setVerticalScrollBarEnabled(False)
             scroll.setOverScrollMode(2)
-            scroll.setFillViewport(True)       # short content is stretched, so the streak plate sits at the very bottom
+            scroll.setFillViewport(True)
             content = LinearLayout(self.ctx)
             content.setOrientation(1)
-            content.setClipToPadding(False)     # the carousel runs out to the screen's edges, not to the padding
+            content.setClipToPadding(False)
             content.setClipChildren(False)
             content.setPadding(self.dp(20), int(AndroidUtilities.statusBarHeight) + self.dp(8), self.dp(20), self._bottom_pad())
             for name in ("head", "vibes"):
@@ -614,7 +592,7 @@ class WaveScreen:
                 box.setClipToPadding(False)
                 content.addView(box, self._llp(-1, -2))
                 self.sec[name] = box
-            content.addView(View(self.ctx), self._llp(-1, 0, 1.0))     # pushes the streak plate to the bottom
+            content.addView(View(self.ctx), self._llp(-1, 0, 1.0))
             box = LinearLayout(self.ctx)
             box.setOrientation(1)
             content.addView(box, self._llp(-1, -2))
@@ -626,7 +604,7 @@ class WaveScreen:
             self.root, self.content = root, content
         root = self.root
         try:
-            root.animate().cancel()          # a closing animation that has not finished yet
+            root.animate().cancel()
             par = root.getParent()
             if par is not None:
                 par.removeView(root)
@@ -641,7 +619,7 @@ class WaveScreen:
         else:
             self.host.addView(root, lp)
         self.open = True
-        ui(self.p._vibes_kick, 1500)           # not while the screen is being built
+        ui(self.p._vibes_kick, 1500)
         self.refresh(force=True, reopen=reuse)
         self._start_background()
         if not follow:
@@ -662,7 +640,7 @@ class WaveScreen:
             self._select_tab(False)
         root = self.root
         def gone():
-            if self.open:                    # opened again before the closing animation ended
+            if self.open:
                 return
             self._stop_background()
             self._stop_pulses()
@@ -683,7 +661,6 @@ class WaveScreen:
         except Exception:
             gone()
     def _select_tab(self, on):
-        """Moves the tab highlight to «Волна» while the screen is open and back afterwards."""
         try:
             if on:
                 self.prev_tab = None
@@ -724,7 +701,6 @@ class WaveScreen:
                 self.handler.removeCallbacks(self.runner)
         except Exception:
             pass
-    # ---- content
     def _signature(self):
         p, eng = self.p, self.p.engine
         mo, meta = p._current_keys()
@@ -740,7 +716,6 @@ class WaveScreen:
                 eng.mood(), eng.character(), bool(eng.warm()), n, len(p.catalog.channels),
                 str(p.get_setting("vibe", "") or ""), vibes.version if vibes is not None else 0)
     def _stop_pulses(self, name=None):
-        """Stops the looping animations of one section, or of all of them."""
         for key in ([name] if name else list(self._pulse_lists)):
             for an in self._pulse_lists.get(key, []):
                 try:
@@ -752,15 +727,12 @@ class WaveScreen:
             self._vib_floats = []
         self.pulses = self._pulse_lists["head"]
     def _section(self, name):
-        """Clears one section and makes it the place new views go."""
         self._stop_pulses(name)
         self.pulses = self._pulse_lists[name]
         box = self.sec[name]
         box.removeAllViews()
         self._target = box
     def refresh(self, force=False, reopen=False):
-        """Rebuilds only what changed: the header (track, buttons, hint), the carousel (only when the vibe list
-        changes; a new choice just moves the highlight) and the streak plate (when the count changes)."""
         if not self.open:
             return
         self._sync_play_icon()
@@ -821,8 +793,6 @@ class WaveScreen:
             pass
         return _mix(self.color, _sgn(0xFFFFFFFF), 0.3)
     def _top(self):
-        """✕ on the left, «Моя волна» in the mood colour in the middle, a pink «Стоп» capsule on the right while
-        the wave plays."""
         from android.widget import FrameLayout, LinearLayout
         bar = FrameLayout(self.ctx)
         close = FrameLayout(self.ctx)
@@ -849,7 +819,6 @@ class WaveScreen:
             parts.append(tl(MOODS[eng.mood()][0]))
         return " · ".join(parts) or tl("Любое")
     def _now_playing(self):
-        """The artist huge, the cover small, then pause · the title in a capsule · the heart."""
         from android.widget import LinearLayout
         from android.view import Gravity
         p = self.p
@@ -906,9 +875,6 @@ class WaveScreen:
             wlog_exc("wave screen cover")
         return box
     def _open_player(self):
-        """Opens exteraGram's own player (MusicPlayerSheet) directly: a static show/open method or a constructor
-        it has, found at run time; then the mini player above the chats as a fallback. What the sheet offers is
-        written to Diagnostics when nothing works, so the right call can be fixed from there."""
         if self._player_direct():
             return
         if self._player_by_tap():
@@ -919,7 +885,6 @@ class WaveScreen:
             pass
         toast_info(tl("Откройте плеер с мини-плеера над чатами"))
     def _player_args(self, types):
-        """Values for a parameter list from what is at hand, or None if some type can not be supplied."""
         frag = get_last_fragment()
         act = frag.getParentActivity() if frag is not None else None
         out = []
@@ -975,7 +940,6 @@ class WaveScreen:
             wlog_exc("open player direct")
         return False
     def _player_by_tap(self):
-        """Clicks the mini player above the chats: Telegram's FragmentContextView or exteraGram's own mini player."""
         try:
             stack, seen = [self.host.getRootView()], 0
             hit = None
@@ -1026,7 +990,6 @@ class WaveScreen:
             mc.pauseMessage(mo)
         ui(self._sync_play_icon, 150)
     def _start_block(self):
-        """Wave off: «Моя волна» huge and a white capsule under it."""
         from android.view import Gravity
         p = self.p
         big = self._text(tl("Моя волна"), 46, _sgn(0xFFFFFFFF), "black", center=True)
@@ -1043,7 +1006,7 @@ class WaveScreen:
         pill.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.93), self.dp(24)))
         pill.setPadding(self.dp(28), 0, self.dp(28), 0)
         self._click(pill, fn)
-        self._add(pill, h=self.dp(48), w=-2, top=26, gravity=Gravity.CENTER_HORIZONTAL)
+        self._add(pill, h=self.dp(48), w=-2, top=26 + self.LOWER, gravity=Gravity.CENTER_HORIZONTAL)
         _, meta = p._current_keys()
         if meta and not no_src:
             chip = self._text(tl("По этому треку") + " · " + (meta.get("t") or ""), 13, _with_alpha(0xFFFFFFFF, 0.9), "bold", center=True)
@@ -1052,7 +1015,6 @@ class WaveScreen:
             self._click(chip, p.action_track_wave)
             self._add(chip, h=self.dp(34), w=-2, top=12, gravity=Gravity.CENTER_HORIZONTAL)
     def _hint(self, sig):
-        """The spark row under the controls: the mood and what it means, or what to do next."""
         from android.widget import FrameLayout, LinearLayout, ImageView
         eng = self.p.engine
         if not self.p.catalog.channels:
@@ -1079,10 +1041,8 @@ class WaveScreen:
         col.addView(self._text(one, 15, _with_alpha(0xFFFFFFFF, 0.92), "medium", center=True, lines=2), self._llp(-1, -2))
         col.addView(self._text(two, 14, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True), self._llp(-1, -2, margins=(0, self.dp(3), 0, 0)))
         row.addView(col, self._lp(-1, -2, 16, (self.dp(40), 0, self.dp(8), 0)))
-        self._add(row, h=-2, top=16)
+        self._add(row, h=-2, top=16 if not (sig[0] and sig[2]) else 16 + self.LOWER)
     def _phrase(self, key):
-        """The next phrase whenever the track changes; the counter lives in the plugin, so it keeps going between
-        openings of the screen."""
         p = self.p
         if getattr(p, "_phrase_key", None) != key:
             p._phrase_key = key
@@ -1102,9 +1062,6 @@ class WaveScreen:
     def _header(self, text):
         self._add(self._text(text, 14, _with_alpha(0xFFFFFFFF, 0.8), "bold"), top=28, bottom=10)
     def _orb(self, name, n):
-        """A mood orb with its own character, drawn once per size: «Любое» shimmers with every mood colour,
-        «Бодрое» is a hot sun with rays, «Спокойное» calm water, «Грустное» deep blue with falling drops,
-        «Мрачное» near-black violet smoke with sparks. Glossy highlight on top, clipped to a circle."""
         cache = getattr(self, "_orb_cache", None)
         if cache is None:
             cache = self._orb_cache = {}
@@ -1201,8 +1158,6 @@ class WaveScreen:
     MOOD_HINTS = {"Любое": "всё подряд", "Бодрое": "энергия и драйв", "Спокойное": "фон и отдых",
                   "Грустное": "под настроение", "Мрачное": "тёмное и тяжёлое"}
     def _moods_orbs(self):
-        """Moods as a horizontal slider of big orbs (like the Yandex Music «My Vibe» carousel), edge to edge;
-        the chosen one has a halo, a ring and breathes, and the slider scrolls to it."""
         from android.widget import LinearLayout, FrameLayout, ImageView, HorizontalScrollView
         from android.animation import ObjectAnimator, ValueAnimator
         from android.view.animation import AccelerateDecelerateInterpolator
@@ -1270,14 +1225,12 @@ class WaveScreen:
                 pass
         ui(to_selected, 60)
     def _cf(self, color):
-        """One multiply colour filter per colour, shared by every view that needs it."""
         f = self._cf_cache.get(int(color))
         if f is None:
             from android.graphics import PorterDuff, PorterDuffColorFilter
             f = self._cf_cache[int(color)] = PorterDuffColorFilter(jint(int(color)), PorterDuff.Mode.MULTIPLY)
         return f
     def _dome_drawable(self, tint, body, sheen):
-        """The tinted dome + sheen as one drawable; built once per colour, then copied from its constant state."""
         cs = self._dome_cs.get(int(tint))
         if cs is None:
             from android.graphics.drawable import BitmapDrawable, LayerDrawable, Drawable
@@ -1293,7 +1246,6 @@ class WaveScreen:
             pass
         return d
     def _vib_listener(self):
-        """One click listener for every vibe cell: the cell's tag says which vibe it is."""
         if self._vib_click is None:
             from android_utils import OnClickListener
 
@@ -1321,10 +1273,6 @@ class WaveScreen:
             self._vib_click = OnClickListener(handler)
         return self._vib_click
     def _vibes(self):
-        """The vibes as an endless carousel like Yandex Music's: «Настроить волну» first, then what the channels
-        can offer (VibeBook). The row is the list with a run of cells before and after it (enough for a fling);
-        when scrolling stops outside the list the position jumps, without animation, to the same spot inside it,
-        so there is no end either way. The cells are built a few per frame, so opening the screen does not wait."""
         body, sheen = wave_asset("vdome_body.png"), wave_asset("vdome_sheen.png")
         if body is None or sheen is None:
             self._vib_done = True
@@ -1349,7 +1297,7 @@ class WaveScreen:
         n = len(items)
         copy_w = cell_w * n
         screen_w = int(AndroidUtilities.displaySize.x) or self.dp(400)
-        pad = int(_m.ceil(screen_w / float(cell_w))) + 10       # cells on each side of the list
+        pad = int(_m.ceil(screen_w / float(cell_w))) + 10
         total = n + 2 * pad
         hs = HorizontalScrollView(self.ctx)
         hs.setHorizontalScrollBarEnabled(False)
@@ -1368,7 +1316,6 @@ class WaveScreen:
         built = {"n": 0}
 
         def bend():
-            """The vibes ride an arc: highest in the middle, lower and slightly turned towards the edges."""
             try:
                 x, w = int(hs.getScrollX()), int(hs.getWidth()) or screen_w
                 half = w / 2.0
@@ -1411,10 +1358,10 @@ class WaveScreen:
             if gen != self._vib_gen:
                 return
             if (int(hs.getWidth()) <= 0 or int(row.getWidth()) <= 0) and tries < 20:
-                ui(lambda: finish(tries + 1), 16)          # not laid out yet: scrolling would stop at 0
+                ui(lambda: finish(tries + 1), 16)
                 return
             self._vib_done, self._vib_building = True, False
-            if self._vib_want is not None:                 # chosen while the row was being built
+            if self._vib_want is not None:
                 want, self._vib_want = self._vib_want, None
                 self._vibes_select(want)
             try:
@@ -1427,7 +1374,7 @@ class WaveScreen:
         def step():
             if gen != self._vib_gen or not self.open:
                 if gen == self._vib_gen:
-                    self._vib_building = False         # closed half-way: built again on the next opening
+                    self._vib_building = False
                 return
             start = built["n"]
             end = min(total, start + 12)
@@ -1454,7 +1401,6 @@ class WaveScreen:
         self._vib_floats.append(an)
         self._pulse_lists["vibes"].append(an)
     def _vibes_select(self, vid, restart=False):
-        """A new choice moves the highlight; nothing is rebuilt."""
         if not self._vib_done:
             self._vib_want = vid
             return
@@ -1480,8 +1426,6 @@ class WaveScreen:
             except Exception:
                 pass
     def _vibe_cell(self, it, sel, body, sheen, cell_w, idx, listener):
-        """One vibe: the dome (tinted body + white sheen in one drawable), the glyph tinted to match (or the
-        artist's photo), the name. Returns (cell, the view that floats when chosen)."""
         from android.widget import FrameLayout, ImageView
         p = self.p
         v = vibe_parse(it["id"])
@@ -1542,8 +1486,8 @@ class WaveScreen:
         cell.setTag(idx)
         cell.setOnClickListener(listener)
         return cell, icon
-    # ---- «Настроить волну»: activity, mood and language, only what the channels can offer
     ACTIVITIES = ("workout", "focus", "road", "party", "sleep")
+    LOWER = 40
 
     def open_customize(self):
         try:
@@ -1552,7 +1496,7 @@ class WaveScreen:
             frag = get_last_fragment()
             act = frag.getParentActivity() if frag is not None else None
             if act is None:
-                return
+                act = self.ctx
             box = LinearLayout(act)
             box.setOrientation(1)
             box.setPadding(self.dp(16), self.dp(8), self.dp(16), self.dp(24))
@@ -1627,7 +1571,7 @@ class WaveScreen:
                 cell = LinearLayout(box.getContext())
                 cell.setOrientation(1)
                 cell.setGravity(1)
-                tint = VIBE_TINTS.get(MOOD_KEYS[i], VIBE_TINTS["neutral"])
+                tint = _sgn(VIBE_TINTS.get(MOOD_KEYS[i], VIBE_TINTS["neutral"]))
                 ring = FrameLayout(box.getContext())
                 if i == cur_m:
                     ring.setBackground(self._round(0, 0, stroke=(self.dp(3), _sgn(0xFFFFFFFF)), oval=True))
@@ -1640,7 +1584,7 @@ class WaveScreen:
                 cell.addView(self._text(tl(MOODS[i][0]), 14, _sgn(0xFFFFFFFF), "medium", center=True, lines=2), self._llp(-1, -2, margins=(0, self.dp(4), 0, 0)))
                 self._click(cell, (lambda i=i: pick(m=True, mood=i)), refresh=False, swipe=False)
                 grid.addView(cell, self._llp(0, -2, 1.0))
-            for _ in range((-len(moods)) % 4):          # keep the last row's circles the same size
+            for _ in range((-len(moods)) % 4):
                 grid.addView(View(box.getContext()), self._llp(0, 1, 1.0))
         langs = [l for l in ("ru", "en") if l in avail.get("l", [])]
         if langs:
@@ -1695,10 +1639,6 @@ class WaveScreen:
         Canvas(bmp).drawPath(path, paint)
         return bmp, period
     def _streak(self, prev_n):
-        """The streak as a plate under the moods: «Серия · stage», the count big, a bar to the next stage, how far it
-        is and the record. Storm is a filled accent plate; Tsunami the deep «Бездна» (picture from the archive) with
-        bubbles drifting up and no bar. +1 rolls the count in and floats a «+1» (bubbles rise at Tsunami), a new
-        stage pops the plate, a lost streak shakes the count."""
         from android.widget import FrameLayout, LinearLayout, ImageView
         from android.graphics.drawable import GradientDrawable
         from android.view.animation import OvershootInterpolator, DecelerateInterpolator, CycleInterpolator
@@ -1774,7 +1714,6 @@ class WaveScreen:
         self._add(box, h=self.dp(100), top=10)
         if holder is not None:
             self._drift_bubbles(holder)
-        # what changed since the last look
         if fill is not None:
             start = self._streak_frac if (self._streak_frac is not None and prev_n is not None and n >= prev_n
                                           and streak_tier(prev_n) == tier) else 0.0
@@ -1800,7 +1739,6 @@ class WaveScreen:
         elif n < prev_n:
             num.animate().translationX(jfloat(float(self.dp(5)))).setDuration(jlong(400)).setInterpolator(CycleInterpolator(jfloat(2.5))).start()
     def _drift_bubbles(self, holder, count=6):
-        """Tsunami: a few bubbles keep drifting up next to the count while the screen is open."""
         try:
             import random as _r
             from android.widget import ImageView
@@ -1831,8 +1769,6 @@ class WaveScreen:
         except Exception:
             wlog_exc("wave screen drift bubbles")
     def _bubbles(self, box, count=14):
-        """Tsunami +1: bubbles rise from the deep in a zigzag and fade near the surface (overlay drawables moved by
-        native animators, removed afterwards)."""
         try:
             import random as _r
             from android.animation import ObjectAnimator, RectEvaluator

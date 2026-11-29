@@ -1,4 +1,3 @@
-"""My Wave: bits."""
 import hashlib
 import json
 import math
@@ -39,14 +38,14 @@ from org.telegram.messenger import (
     SharedConfig,
     UserConfig,
 )
-from .core import *  # noqa
-from .storage import *  # noqa
-from .net import *  # noqa
-from .engine import *  # noqa
-from .tg import *  # noqa
-from .hooks import *  # noqa
-from .panel import *  # noqa
-from .screen import *  # noqa
+from .core import *
+from .storage import *
+from .net import *
+from .engine import *
+from .tg import *
+from .hooks import *
+from .panel import *
+from .screen import *
 
 
 HEART_PATH = [("M", 12.0, 21.35), ("L", 10.55, 20.03), ("C", 5.4, 15.36, 2.0, 12.28, 2.0, 8.5),
@@ -54,11 +53,28 @@ HEART_PATH = [("M", 12.0, 21.35), ("L", 10.55, 20.03), ("C", 5.4, 15.36, 2.0, 12
               ("C", 13.09, 3.81, 14.76, 3.0, 16.5, 3.0), ("C", 19.58, 3.0, 22.0, 5.42, 22.0, 8.5),
               ("C", 22.0, 12.28, 18.6, 15.36, 13.45, 20.04), ("Z",)]
 SLASH_PATH = [("M", 4.2, 3.6), ("L", 19.8, 20.4)]
+def _field_ref(obj, name):
+    k = obj.getClass()
+    while k is not None:
+        try:
+            f = k.getDeclaredField(name)
+            f.setAccessible(True)
+            return f
+        except Exception:
+            k = k.getSuperclass()
+    return None
+def _read(f, obj):
+    try:
+        return f.get(obj) if f is not None else None
+    except Exception:
+        return None
 class WaveButtons:
     def __init__(self, plugin, sheet):
         from hook_utils import get_private_field
         self.field = get_private_field
         self.plugin, self.sheet = plugin, sheet
+        self._colors_f = _field_ref(sheet, "colors")
+        self._refresh_ts = 0.0
         self.context = sheet.getContext()
         self.root = get_private_field(sheet, "playerLayout")
         self.shuffle = get_private_field(sheet, "shuffleButton")
@@ -123,7 +139,7 @@ class WaveButtons:
         paint.setStyle(Paint.Style.FILL_AND_STROKE if fill else Paint.Style.STROKE)
         return d
     def _colors(self):
-        colors = self.field(self.sheet, "colors")
+        colors = _read(self._colors_f, self.sheet)
         if colors is None:
             return -1, -1
         return int(colors.text), int(colors.accent)
@@ -140,6 +156,7 @@ class WaveButtons:
     def refresh(self):
         if self.closed or self.like is None:
             return
+        self._refresh_ts = time.time()
         text, accent = self._colors()
         liked = self._liked()
         look = (text, accent, liked)
@@ -218,7 +235,8 @@ class WaveButtons:
             mine.setVisibility(0)
             mine.setAlpha(jfloat(float(orig.getAlpha())))
             mine.setTranslationY(jfloat(float(orig.getTranslationY())))
-        self.refresh()
+        if time.time() - self._refresh_ts > 0.3:
+            self.refresh()
     def close(self):
         if self.closed:
             return
@@ -234,6 +252,8 @@ class StreakBar:
         from hook_utils import get_private_field
         self.field = get_private_field
         self.plugin, self.sheet = plugin, sheet
+        self._colors_f = _field_ref(sheet, "colors")
+        self._want = (0.0, False)
         self.context = sheet.getContext()
         self.root = get_private_field(sheet, "playerLayout")
         self.speed = get_private_field(sheet, "speedButton")
@@ -271,7 +291,12 @@ class StreakBar:
         self.style()
         self.root.requestLayout()
     def wanted(self):
-        return bool(self.plugin.active) and bool(self.plugin.get_setting("show_streak", True))
+        ts, val = self._want
+        now = time.time()
+        if now - ts > 0.5:
+            val = bool(self.plugin.active) and bool(self.plugin.get_setting("show_streak", True))
+            self._want = (now, val)
+        return val
     def layout(self):
         if self.closed or self.box is None or int(self.lyrics.getWidth()) <= 0:
             return
@@ -298,7 +323,7 @@ class StreakBar:
     def style(self):
         if self.closed or self.box is None:
             return
-        colors = self.field(self.sheet, "colors")
+        colors = _read(self._colors_f, self.sheet)
         if colors is not None:
             palette = (int(colors.text), int(colors.track), int(colors.accent))
             if palette != self.palette:

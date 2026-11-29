@@ -1,4 +1,3 @@
-"""My Wave: entry module. The plugin class lives here, everything else in mwave/."""
 import hashlib
 import json
 import math
@@ -40,25 +39,23 @@ from org.telegram.messenger import (
     SharedConfig,
     UserConfig,
 )
-from mwave.core import *  # noqa
-from mwave.storage import *  # noqa
-from mwave.net import *  # noqa
-from mwave.engine import *  # noqa
-from mwave.tg import *  # noqa
-from mwave.hooks import *  # noqa
-from mwave.panel import *  # noqa
-from mwave.screen import *  # noqa
-from mwave.bits import *  # noqa
+from mwave.core import *
+from mwave.storage import *
+from mwave.net import *
+from mwave.engine import *
+from mwave.tg import *
+from mwave.hooks import *
+from mwave.panel import *
+from mwave.screen import *
+from mwave.bits import *
 
-__id__ = "my_wave"  # Player Skins finds this module by it (sys.modules scan)
+__id__ = "my_wave"
 
 
 class MyWavePlugin(BasePlugin):
     def on_plugin_load(self):
         self._shutdown_threads()
         try:
-            # Python threads share one lock; with the default 5 ms a busy background thread makes every call the
-            # UI thread makes into Android wait up to 5 ms, which adds up to visible freezes.
             if sys.getswitchinterval() > 0.002:
                 sys.setswitchinterval(0.002)
         except Exception:
@@ -87,7 +84,8 @@ class MyWavePlugin(BasePlugin):
         self.moods = MoodBook(self.f_moods)
         self.engine = WaveEngine(self.catalog, self.profile, self.sim, self.get_setting, self.genres, self.moods)
         self.vibes = VibeBook(self.f_vibes)
-        self._photo_jobs = set()
+        self._photo_bmps = {}
+        self._photo_wait = {}
         try:
             self.engine.migrate_profile()
         except Exception:
@@ -97,7 +95,8 @@ class MyWavePlugin(BasePlugin):
         self.index_q = TaskRunner("index")
         self.net_q = TaskRunner("net")
         self.genre_q = TaskRunner("genre")
-        for runner in (self.wave_q, self.index_q, self.net_q, self.genre_q):
+        self.photo_q = TaskRunner("photo")
+        for runner in (self.wave_q, self.index_q, self.net_q, self.genre_q, self.photo_q):
             runner.start()
         self.active = False
         self.timeline = []
@@ -153,8 +152,6 @@ class MyWavePlugin(BasePlugin):
         self.set_setting("setup_shown", True)
         self._md3_notice()
     def _md3_notice(self):
-        """Before the quick setup: a bulletin that My Wave needs the MD3 player, with a button to that setting.
-        The setup opens a few seconds later or, after the button, once the user is back from the setting."""
         self._md3_opened = False
         try:
             from org.telegram.messenger import R as R_tg
@@ -174,7 +171,6 @@ class MyWavePlugin(BasePlugin):
         self.open_md3()
         ui(self._md3_wait_back, 1200)
     def _md3_wait_back(self):
-        """Opens the quick setup once the user is back where they tapped the button (three minutes at most)."""
         frag = get_last_fragment()
         before = self._md3_before
         self._md3_wait += 1
@@ -315,7 +311,7 @@ class MyWavePlugin(BasePlugin):
             ev = getattr(self, name, None)
             if ev is not None:
                 ev.set()
-        for r in ("wave_q", "index_q", "net_q", "genre_q"):
+        for r in ("wave_q", "index_q", "net_q", "genre_q", "photo_q"):
             runner = getattr(self, r, None)
             if runner is not None:
                 runner.stop()
@@ -344,7 +340,6 @@ class MyWavePlugin(BasePlugin):
             if n % 300 == 0 and self.profile.jf.data.get("sq"):
                 self.net_q.submit("scrobble", self._scrobble_flush_bg)
     def _warm_engine(self):
-        """Builds the track features and the ranking once in the background, before the wave is started."""
         if self.active or not self.catalog.items:
             return
         t0 = time.time()
@@ -398,7 +393,6 @@ class MyWavePlugin(BasePlugin):
         st["Серия в плеере"] = self._install_player_bar()
         st["Вкладка внизу"] = self._install_tab_hook()
         wlog("хуки: " + ", ".join("%s=%s" % kv for kv in st.items()))
-    # ---- the «Волна» tab in the app's bottom bar (Telegram 12 main tabs)
     def _install_tab_hook(self):
         self._tabs = []
         res = "ok"
@@ -423,7 +417,6 @@ class MyWavePlugin(BasePlugin):
                 self.hook_status["Свайп через волну"] = "ok"
             except Exception as e:
                 self.hook_status["Свайп через волну"] = tl("нет (%s)") % e
-        # the bar is usually on screen already when the plugin loads: look for it a few times
         for delay in (0, 200, 500, 1000, 2000, 4000, 9000):
             ui(self._tab_attach_current, delay)
         return res
@@ -433,8 +426,6 @@ class MyWavePlugin(BasePlugin):
         except Exception:
             pass
     def _find_tab_bar(self, root):
-        """The view group whose children include GlassTabView tabs (exteraGram may rename the activity,
-        so the bar is found by its tabs). Returns (bar, first tab) or (None, None)."""
         stack = [root]
         seen = 0
         while stack and seen < 4000:
@@ -456,7 +447,6 @@ class MyWavePlugin(BasePlugin):
                 return v, first
         return None, None
     def _tab_clues(self, root):
-        """Class names on screen that look like a tab bar, so a miss can be fixed from the diagnostics."""
         names, stack, seen = set(), [root], 0
         while stack and seen < 4000:
             v = stack.pop()
@@ -484,7 +474,6 @@ class MyWavePlugin(BasePlugin):
             self._tab_note(tl("ошибка: %s") % e)
             wlog_exc("tab attach current")
     def _tab_attach(self, act):
-        """From the createView hook: the bar is a field there; fall back to searching the new view."""
         if not self.get_setting("main_tab", True):
             return
         try:
@@ -558,8 +547,6 @@ class MyWavePlugin(BasePlugin):
         self._tabs.append((bar, tab))
         self._tab_note("ok (%s)" % str(bar.getClass().getSimpleName()))
     def _tab_bind(self, bar, tab):
-        """Our click handler and «ignore this tab» on the bar, set again after the app comes back (the bar may have
-        re-bound its tabs meanwhile)."""
         if getattr(self, "_tab_click", None) is not None:
             try:
                 tab.setOnClickListener(self._tab_click)
@@ -572,8 +559,6 @@ class MyWavePlugin(BasePlugin):
             except Exception:
                 pass
     def _tab_check(self):
-        """The tab is in a bar that is on screen and clickable; otherwise it is attached again. A wave screen left
-        behind by a re-created window is forgotten, so the next tap opens a new one."""
         if not self.get_setting("main_tab", True):
             return
         try:
@@ -590,7 +575,6 @@ class MyWavePlugin(BasePlugin):
         except Exception:
             wlog_exc("tab check")
     def _tab_watch_start(self):
-        """While the app is in front: a cheap look every 3 s that the tab is still there."""
         self._tab_watch_stop()
         if not getattr(self, "_fg", True) or not self.get_setting("main_tab", True):
             return
@@ -1155,7 +1139,7 @@ class MyWavePlugin(BasePlugin):
         return next((it.get("name") for it in self.vibes.items() if it["id"] == vibe_id(v)), None)
     def _start_bg(self, seed_ak, seed_tk=None):
         self.wave_acc = UserConfig.selectedAccount
-        ui(self._refresh_stale_channels, 12000)      # re-indexing would slow the start down
+        ui(self._refresh_stale_channels, 12000)
         if not self.catalog.items:
             indexing = bool(self.index_state) or self.index_q.busy("refresh")
             toast_err(tl("Каналы ещё индексируются — попробуйте через минуту") if indexing else tl("В каналах-источниках не нашлось музыки"))
@@ -1166,7 +1150,7 @@ class MyWavePlugin(BasePlugin):
         if (mood is not None or self.engine.vibe()) and cnt == 0:
             toast_err(self._no_mood_text(mood))
             return
-        self._prefetch(limit=12)                     # the rest is fetched by the first refill
+        self._prefetch(limit=12)
         pks = self.engine.pick_many(TENTATIVE, self._ready, ready_only=True)
         items = [it for it in (self._make_item(pk) for pk in pks) if it is not None]
         if not items:
@@ -1215,7 +1199,7 @@ class MyWavePlugin(BasePlugin):
     def _refill_bg(self):
         if not self.active:
             return
-        urgent = self.play_when_ready          # a track is awaited: fetch a few now, the rest with the next refill
+        urgent = self.play_when_ready
         if not (urgent and time.time() - getattr(self, "_rc_ts", 0.0) < 5):
             self.engine.recompute()
         self._prefetch(limit=12 if urgent else None)
@@ -1271,7 +1255,6 @@ class MyWavePlugin(BasePlugin):
             except Exception:
                 wlog_exc("cleanup")
     def _prefetch(self, limit=None):
-        """Loads the messages of the next candidates; each channel is asked at the same time, not one by one."""
         cands = self.engine.prefetch_candidates(45, self._used_pks())
         if limit:
             cands = cands[:limit]
@@ -1857,22 +1840,32 @@ class MyWavePlugin(BasePlugin):
                 bld.dismiss()
             b.set_neutral_button(tl("Копировать"), _copy)
         b.show()
-    # ---- the wave as a page between the first two pages under the tabs (Чаты -> Волна -> Настройки)
     def _jfield(self, obj, name):
-        k = obj.getClass()
-        while k is not None:
-            try:
-                f = k.getDeclaredField(name)
-                f.setAccessible(True)
-                return f.get(obj)
-            except Exception:
-                k = k.getSuperclass()
-        return None
+        cache = self.__dict__.setdefault("_jfields", {})
+        try:
+            key = (str(obj.getClass().getName()), name)
+        except Exception:
+            return None
+        f = cache.get(key, False)
+        if f is False:
+            f = None
+            k = obj.getClass()
+            while k is not None:
+                try:
+                    f = k.getDeclaredField(name)
+                    f.setAccessible(True)
+                    break
+                except Exception:
+                    f = None
+                    k = k.getSuperclass()
+            cache[key] = f
+        try:
+            return f.get(obj) if f is not None else None
+        except Exception:
+            return None
     def _wave_pair(self):
         return next(((b, t) for b, t in getattr(self, "_tabs", []) if t.getParent() is not None), None)
     def _pager_anim(self, act, manual):
-        """A finger drag between page 0 (Чаты) and page 1 (the one after «Волна») pulls the wave screen in
-        with the finger, as if it were the page in between. Taps on tabs (manual) still go straight there."""
         sess = getattr(self, "_swipe_sess", None)
         if manual and sess is None:
             return
@@ -1937,13 +1930,12 @@ class MyWavePlugin(BasePlugin):
         else:
             scr.close(instant=True)
     def ui_wave_screen(self, *args):
-        """The «Волна» tab: the full-screen wave, under the app's bottom tabs; a second tap closes it."""
         scr = getattr(self, "_screen", None)
         if scr is not None and scr.is_open():
             if scr.alive():
                 scr.close()
                 return
-            scr.drop()          # left behind by a re-created window: forget it and open a new one
+            scr.drop()
             scr = None
         pair = next(((b, t) for b, t in getattr(self, "_tabs", []) if t.getParent() is not None and bool(b.isAttachedToWindow())), None)
         host = None
@@ -2056,10 +2048,7 @@ class MyWavePlugin(BasePlugin):
         ui(_apply)
         toast_info(tl("Волна перестроена"))
         self.net_q.submit("enrich", self._enrich_bg)
-    # ---- vibes (the carousel)
     def _vibes_kick(self, force=False):
-        """Rebuilds the carousel's vibes in the background (at most every 10 min unless forced); the screen is
-        refreshed when they change."""
         vb = getattr(self, "vibes", None)
         if vb is None or vb.building or not self.catalog.items:
             return
@@ -2079,8 +2068,6 @@ class MyWavePlugin(BasePlugin):
                 vb.building = False
         threading.Thread(target=bg, name="MyWave-vibes", daemon=True).start()
     def _set_vibe(self, vid, artist_name=None):
-        """A vibe from the carousel: it plays at once. Wave off: it starts with the vibe; wave on: the queue is
-        rebuilt and the next track is one of the vibe's (the current track is not counted as skipped)."""
         v = vibe_parse(vid)
         self.set_setting("vibe", vibe_id(v))
         self.set_setting("mood", (v["m"] + 1) if v.get("m") is not None else 0)
@@ -2097,41 +2084,75 @@ class MyWavePlugin(BasePlugin):
         self._mode_gen += 1
         self.wave_q.submit("mode", self._mode_bg)
     def artist_photo(self, ak, name, done):
-        """The artist's photo (Deezer, kept in my_wave_data/artists/) as a Bitmap for `done`, on the UI thread."""
+        bmp = self._photo_bmps.get(ak)
+        if bmp is not None:
+            done(bmp)
+            return
         import hashlib as _h
         folder = os.path.join(self.data_dir, "artists")
         path = os.path.join(folder, _h.sha1(ak.encode("utf-8")).hexdigest()[:16] + ".jpg")
+        miss = path + ".none"
+        waiters = self._photo_wait.setdefault(ak, [])
+        waiters.append(done)
+        if len(waiters) > 1:
+            return
+
         def deliver():
+            b = None
             try:
                 from android.graphics import BitmapFactory
-                bmp = BitmapFactory.decodeFile(path)
-                if bmp is not None:
-                    ui(lambda: done(bmp))
+                b = BitmapFactory.decodeFile(path)
             except Exception:
                 wlog_exc("artist photo")
+            if b is not None:
+                self._photo_bmps[ak] = b
+
+            def give():
+                for fn in self._photo_wait.pop(ak, []):
+                    if b is not None:
+                        try:
+                            fn(b)
+                        except Exception:
+                            pass
+            ui(give)
         if os.path.exists(path):
-            threading.Thread(target=deliver, name="MyWave-photo", daemon=True).start()
+            self.photo_q.submit("decode:" + ak, deliver)
             return
-        if ak in self._photo_jobs or not self._deezer_on():
-            return
-        self._photo_jobs.add(ak)
+        try:
+            if os.path.exists(miss) and time.time() - os.path.getmtime(miss) < 3 * 86400:
+                self._photo_wait.pop(ak, None)
+                return
+        except Exception:
+            pass
+
         def bg():
+            url = None
+            for src in ("yandex", "deezer"):
+                try:
+                    if src == "yandex":
+                        url = self.yandex.artist_cover(name)
+                    elif self._deezer_on():
+                        url = self.deezer.artist_picture(name)
+                except Exception as e:
+                    wlog("фото %s (%s): %s" % (name, src, e), debug=True)
+                if url:
+                    break
             try:
-                a = self.deezer._artist(name)
-                url = (a or {}).get("picture_medium") or (a or {}).get("picture")
-                if not url:
-                    return
-                import requests
-                r = requests.get(url, timeout=(6, 15), headers=UA)
-                if r.status_code == 200 and r.content:
-                    os.makedirs(folder, exist_ok=True)
-                    with open(path + ".tmp", "wb") as f:
-                        f.write(r.content)
-                    os.replace(path + ".tmp", path)
-                    deliver()
+                os.makedirs(folder, exist_ok=True)
+                if url:
+                    import requests
+                    r = requests.get(url, timeout=(6, 15), headers=UA)
+                    if r.status_code == 200 and r.content:
+                        with open(path + ".tmp", "wb") as f:
+                            f.write(r.content)
+                        os.replace(path + ".tmp", path)
+                if not os.path.exists(path):
+                    with open(miss, "w") as f:
+                        f.write(url or "")
             except Exception as e:
                 wlog("фото %s: %s" % (name, e), debug=True)
-        self.net_q.submit("photo:" + ak, bg)
+            deliver()
+        self.photo_q.submit("photo:" + ak, bg)
     def ui_add_channel_dialog(self, *args, after=None):
         act = self._activity()
         if act is None:

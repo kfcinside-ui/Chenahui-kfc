@@ -1,4 +1,3 @@
-"""My Wave: engine."""
 import hashlib
 import json
 import math
@@ -39,9 +38,9 @@ from org.telegram.messenger import (
     SharedConfig,
     UserConfig,
 )
-from .core import *  # noqa
-from .storage import *  # noqa
-from .net import *  # noqa
+from .core import *
+from .storage import *
+from .net import *
 
 
 class Similarity:
@@ -163,11 +162,13 @@ class TrackGenres:
         jf.data.setdefault("yr", {})
         self.dirty = set()
         self.by_artist = {}
+        self._al = {}
         for tk, rec in jf.data["t"].items():
             self._count(tk, rec[1:2])
     def _count(self, tk, labels):
         ak = tk.split("|", 1)[0]
         if ak and labels:
+            self._al.pop(ak, None)
             row = self.by_artist.setdefault(ak, {})
             for lb in labels:
                 row[lb] = row.get(lb, 0) + 1
@@ -201,14 +202,21 @@ class TrackGenres:
     def put_artist(self, ak, labels):
         with self.jf.lock:
             self.jf.data["a"][ak] = [int(time.time())] + list(labels)
+            self._al.pop(ak, None)
             self.dirty.add(ak)
             self.jf.touch()
     def artist_labels(self, ak):
+        out = self._al.get(ak)
+        if out is not None:
+            return out
         row = self.by_artist.get(ak)
         if row:
-            return sorted(row, key=lambda lb: -row[lb])
-        rec = self.jf.data["a"].get(ak)
-        return rec[1:] if rec else []
+            out = sorted(row, key=lambda lb: -row[lb])
+        else:
+            rec = self.jf.data["a"].get(ak)
+            out = rec[1:] if rec else []
+        self._al[ak] = out
+        return out
     def artist_known(self, ak):
         return bool(self.artist_labels(ak))
     def pending(self, items, limit=40):
@@ -252,7 +260,7 @@ class MoodBook:
         return bool(self.jf.data["t"])
     def stale(self, now=None):
         if int(self.jf.data.get("n", MOOD_CORE)) != len(MOODS):
-            return True             # moods were added: fetch them once
+            return True
         return (now or time.time()) - self.jf.data["ts"] >= self.TTL
     def replace(self, by_mood, now=None):
         tracks, artists = {}, {}
@@ -319,9 +327,6 @@ VIBE_SAME = 0.9
 
 
 class VibeBook:
-    """The carousel's vibes, made from what the source channels hold: every genre, mood and language of the tracks
-    and their pairs and triples, kept only with at least 10 tracks by at least 2 artists (an artist: 5 tracks), a
-    combination dropped when it is nearly all of a wider one. Shuffled once a day; saved in vibes.json."""
 
     def __init__(self, jf):
         self.jf = jf
@@ -334,7 +339,6 @@ class VibeBook:
     def items(self):
         return list(self.jf.data.get("items") or [])
     def avail(self):
-        """{'m': [mood indexes], 'l': ['ru', 'en']} the channels can offer; every mood before the first build."""
         a = self.jf.data.get("avail")
         return a if isinstance(a, dict) else {"m": list(range(len(MOODS))), "l": ["ru", "en"]}
 
@@ -356,7 +360,7 @@ class VibeBook:
             if (t and t.get("x")) or profile.is_banned(tr.ak) or (dur_on and tr.d and (tr.d < 60 or tr.d > 900)):
                 continue
             gks, fams, lang = engine.track_tags(tr)
-            moods = [i for i in range(len(MOODS)) if engine.mood_level(tr, i) > 0]
+            moods = engine.moods_of(tr)
             total += 1
             ru += lang == "ru"
             names.setdefault(tr.ak, tr.a)
@@ -402,15 +406,14 @@ class VibeBook:
             for pk in parents(k):
                 pn = counts.get(pk, [0])[0]
                 if pn and good.get(k, 0) >= VIBE_SAME * pn:
-                    good.pop(k, None)       # nearly all of the wider vibe: nothing new
+                    good.pop(k, None)
                     break
-        for k in list(good):                # a family that is almost one genre: keep the genre
+        for k in list(good):
             if k.startswith("f:") and "|" not in k:
                 fam = k[2:]
                 if any(kk.startswith("g:") and "|" not in kk and VIBE_GENRES[kk[2:]][3] == fam and good[kk] >= VIBE_SAME * good[k]
                        for kk in good):
                     good.pop(k, None)
-        # what the «Настроить волну» sheet may offer: moods and languages with enough tracks
         avail = {"m": sorted(int(k[2:]) for k in good if k.startswith("m:") and "|" not in k),
                  "l": [lang for lang in ("ru", "en") if "l:" + lang in good]}
         singles = sorted((k for k in good if "|" not in k and not k.startswith("a:")), key=lambda k: -good[k])[:VIBE_MAX_SINGLE]
@@ -426,7 +429,6 @@ class VibeBook:
             if artists and len(out) % 4 == 3:
                 out.append(artists.pop())
         out += artists
-        # the same picture or colour twice in a row looks like a copy: move it further
         items = []
         for k in out:
             v = vibe_parse(k)
@@ -449,7 +451,7 @@ class VibeBook:
             self.jf.data["ts"] = int(time.time())
             self.jf.data["tracks"] = total
             self.jf.touch()
-            if not same:                 # the screen rebuilds the carousel only when the list really changed
+            if not same:
                 self.version += 1
         wlog("вайбы: %d из %d треков за %d мс" % (len(items), total, int((time.time() - t0) * 1000)))
         return items
@@ -502,6 +504,27 @@ class WaveEngine:
             return level
         labels = self.genres.labels(tr.tk)[:1] or self.genres.artist_labels(tr.ak)[:1]
         return MOOD_GENRE if labels and labels[0] in MOODS[mood][3] else 0.0
+    def moods_of(self, tr):
+        mb = self.moods
+        mask = mb.jf.data["t"].get(tr.tk)
+        if mask:
+            return [i for i in range(len(MOODS)) if mask >> i & 1]
+        row = mb.jf.data["a"].get(tr.ak) if tr.ak else None
+        total = sum(row) if row else 0
+        base = mb.base
+        lab = None
+        out = []
+        for i in range(len(MOODS)):
+            if row and total >= MOOD_MIN_ARTIST and i < len(base) and base[i]:
+                if ((row[i] if i < len(row) else 0) + 0.5 * base[i]) / (total + 0.5) >= MOOD_LIFT * base[i]:
+                    out.append(i)
+                continue
+            if lab is None:
+                found = self.genres.labels(tr.tk)[:1] or self.genres.artist_labels(tr.ak)[:1]
+                lab = found[0] if found else ""
+            if lab and lab in MOODS[i][3]:
+                out.append(i)
+        return out
     def skip_threshold(self):
         try:
             return SKIP_THRESHOLDS[int(self.settings("skip_threshold", 1))]
@@ -760,13 +783,11 @@ class WaveEngine:
             self.drift_left = self.rng.randint(*DRIFT_EVERY)
             self._refresh_sv()
     def vibe(self):
-        """The chosen vibe's conditions besides the mood (genre, family, language, artist); {} for «Моя волна»."""
         try:
             return vibe_parse(str(self.settings("vibe", "") or ""))
         except Exception:
             return {}
     def track_tags(self, tr):
-        """(genre keys, families, language) of a track for the vibes: its own genre labels, else its artist's."""
         labels = self.genres.labels(tr.tk)[:2] or self.genres.artist_labels(tr.ak)[:2]
         gks, fams = [], []
         for lb in labels:

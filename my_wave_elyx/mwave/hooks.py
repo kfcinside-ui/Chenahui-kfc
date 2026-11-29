@@ -1,4 +1,3 @@
-"""My Wave: hooks."""
 import hashlib
 import json
 import math
@@ -39,11 +38,11 @@ from org.telegram.messenger import (
     SharedConfig,
     UserConfig,
 )
-from .core import *  # noqa
-from .storage import *  # noqa
-from .net import *  # noqa
-from .engine import *  # noqa
-from .tg import *  # noqa
+from .core import *
+from .storage import *
+from .net import *
+from .engine import *
+from .tg import *
 
 
 class _NextHook(MethodHook):
@@ -95,7 +94,6 @@ class _AlertClickHook(MethodHook):
         except Exception:
             wlog_exc("alert click")
 class _TabsHook(MethodHook):
-    """MainTabsActivity.createView: adds the «Волна» tab to the app's bottom bar once the bar exists."""
     def __init__(self, plugin):
         super().__init__()
         self.plugin = plugin
@@ -105,7 +103,6 @@ class _TabsHook(MethodHook):
         except Exception:
             wlog_exc("tab hook")
 class _PagerAnimHook(MethodHook):
-    """MainTabsActivity.onViewPagerTabAnimationUpdate(manual): every frame of a page swipe under the tabs."""
     def __init__(self, plugin):
         super().__init__()
         self.plugin = plugin

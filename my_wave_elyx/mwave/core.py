@@ -1,4 +1,4 @@
-"""My Wave: core."""
+import functools
 import hashlib
 import json
 import math
@@ -41,8 +41,7 @@ from org.telegram.messenger import (
 )
 
 
-
-VERSION = "2.2.2"
+VERSION = "2.2.3"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -128,7 +127,7 @@ MOODS = [
     ("Вечеринка", (), ("вечеринка", "party hits", "party"), ("dance", "edmgenre", "house")),
     ("Перед сном", (), ("перед сном", "sleep", "lullaby"), ("relax", "meditation", "ambientgenre")),
 ]
-MOOD_CORE = 4           # the first four moods must load; the rest may come back thin
+MOOD_CORE = 4
 MOOD_KEYS = ["sad", "energetic", "calm", "dark", "happy", "love", "nostalgia", "aggressive", "drive", "bold", "night",
              "dreamy", "melancholy", "workout", "focus", "road", "party", "sleep"]
 MOOD_WEIGHT = 1.0
@@ -182,7 +181,6 @@ LFM_CREATE_URL = "https://www.last.fm/api/account/create"
 LFM_DEFAULT = True
 ALERT_LIKE, ALERT_DISLIKE, ALERT_BAN, ALERT_PANEL = range(7101, 7105)
 EN = {
-    # constants translated at display time
     "Обычный": "Default",
     "Любимое": "Favorites",
     "Незнакомое": "Discover",
@@ -212,15 +210,12 @@ EN = {
     "пустой ответ": "empty response",
     "канал недоступен": "channel unavailable",
     "сбой индексации": "indexing failed",
-    # durations
     "меньше минуты": "less than a minute",
     "%d мин": "%d min",
     "%d ч %d мин": "%d h %d min",
     "%d ч": "%d h",
-    # network report
     "пауза": "paused",
     "%s: %s, успешно %d (среднее %.0f мс), сбоев %d": "%s: %s, OK %d (average %.0f ms), failures %d",
-    # wave panel
     "Моя волна": "My Wave",
     "Настроение": "Mood",
     "Характер": "Character",
@@ -245,7 +240,6 @@ EN = {
     "По этому треку": "Based on this track",
     "Убрать из «Нравится»": "Remove from Liked",
     "Не нравится": "Dislike",
-    # onboarding
     "Моя волна: быстрая настройка": "My Wave: quick setup",
     "Шаг 1 из 3. Откуда брать музыку?\n\n"
     "Волна играет треки из ваших источников и учится на прослушиваниях. "
@@ -277,7 +271,6 @@ EN = {
     "Настроить Last.fm": "Set up Last.fm",
     "Открыть волну": "Open the wave",
     "Закрыть": "Close",
-    # hook statuses (diagnostics)
     "класс не найден": "class not found",
     "класс не найден — кнопки через боковое меню и плашку": "class not found, buttons via the side menu and the banner",
     "нет (%s) — режим плейлиста": "no (%s), playlist mode",
@@ -285,11 +278,9 @@ EN = {
     "нет (%s) — кнопки через боковое меню и плашку": "no (%s), buttons via the side menu and the banner",
     "нет (%s)": "no (%s)",
     "ошибка: %s": "error: %s",
-    # menus
     "Моя волна: источник": "My Wave: source",
     "Добавить / убрать канал": "Add / remove the channel",
     "Не предлагать исполнителя": "Don't suggest this artist",
-    # wave lifecycle
     "Меняю направление волны": "Changing the wave's direction",
     "Подбираю следующий трек…": "Picking the next track…",
     "Волна остановлена — играет другая музыка": "Wave stopped: other music is playing",
@@ -311,13 +302,11 @@ EN = {
     "Не удалось загрузить следующий трек — волна остановлена": "Could not load the next track. Wave stopped",
     "сбой (%s), загрузка через поиск": "failed (%s), loading via search",
     "Волна перестроена": "Wave rebuilt",
-    # Last.fm
     "Last.fm: сессия истекла, войдите заново": "Last.fm: the session has expired, please sign in again",
     "Сначала введите API key и Shared secret Last.fm": "Enter the Last.fm API key and Shared secret first",
     "Разрешите доступ в браузере и вернитесь в Telegram": "Allow access in the browser and come back to Telegram",
     "Last.fm: вошли как %s": "Last.fm: signed in as %s",
     "Вы вышли из Last.fm": "You have signed out of Last.fm",
-    # track actions
     "Сейчас не играет музыка": "No music is playing right now",
     "Убрано из «Нравится»": "Removed from Liked",
     "Нравится (%d)": "Liked (%d)",
@@ -329,7 +318,6 @@ EN = {
     "Серия %d: %s": "Streak %d: %s",
     "Не удалось определить исполнителя": "Could not identify the artist",
     "%s скрыт(а) из волны": "%s is hidden from the wave",
-    # channels
     "Источником может быть только канал или супергруппа": "Only a channel or a supergroup can be a source",
     "Канал «%s» убран из Моей волны": "Channel “%s” removed from My Wave",
     "Избранное уже в источниках": "Saved Messages is already a source",
@@ -356,7 +344,6 @@ EN = {
     "«%s»: %d треков": "“%s”: %d tracks",
     "Переиндексировать": "Reindex",
     "Убрать из волны": "Remove from the wave",
-    # stats
     "Треков в каталоге: %d (каналов: %d)": "Tracks in the catalog: %d (channels: %d)",
     "Прослушиваний учтено: %d": "Plays counted: %d",
     "Нравится: %d · Не нравится: %d · Скрыто исполнителей: %d": "Liked: %d · Disliked: %d · Hidden artists: %d",
@@ -369,7 +356,6 @@ EN = {
     "Время до версии 1.4.0 оценено по длине треков.": "Time before version 1.4.0 is estimated from track lengths.",
     "Топ по оценке волны:": "Top by wave score:",
     "Статистика волны": "Wave statistics",
-    # diagnostics
     "Версия: ": "Version: ",
     "Хуки:": "Hooks:",
     "%s: %d из %d": "%s: %d of %d",
@@ -393,7 +379,6 @@ EN = {
     "Диагностика": "Diagnostics",
     "загружаются": "loading",
     "не загружены": "not loaded",
-    # export / reset
     "Моя волна: данные для оценки подбора": "My Wave: data for evaluating recommendations",
     "Архив отправлен в Избранное": "Archive sent to Saved Messages",
     "Не удалось выгрузить данные": "Could not export the data",
@@ -403,7 +388,6 @@ EN = {
     "Сбросить": "Reset",
     "История сброшена": "History reset",
     "Откройте: Настройки → Плагины → Моя волна": "Open: Settings → Plugins → My Wave",
-    # settings: data page
     "Скрытые исполнители": "Hidden artists",
     "Список пуст": "The list is empty",
     "Нажмите, чтобы вернуть в волну": "Tap to bring back to the wave",
@@ -416,7 +400,6 @@ EN = {
         "History, catalog and genres for evaluating the algorithm. No keys are included",
     "Подробный лог": "Verbose log",
     "Сбросить историю": "Reset history",
-    # settings: Last.fm
     "Last.fm и скробблинг": "Last.fm and scrobbling",
     "Выключено — похожие исполнители берутся из Deezer": "When off, similar artists come from Deezer",
     "Получить API key": "Get API key",
@@ -440,7 +423,6 @@ EN = {
     "Deezer, если нет ключа Last.fm": "Deezer if there is no Last.fm key",
     "Похожие исполнители без ключа": "Similar artists without a key",
     "Не удалось открыть last.fm": "Could not open last.fm",
-    # settings: main
     "Характер волны": "Wave character",
     "Откроется, когда волна узнает ваш вкус: %d из %d треков": "Unlocks when the wave learns your taste: %d of %d tracks",
     "Ранний пропуск — раньше": "Early skip: before",
@@ -631,8 +613,10 @@ def primary_artist(artist):
     a = (artist or "").strip()
     parts = [p.strip() for p in _ARTIST_SPLIT.split(a) if p and p.strip()]
     return parts[0] if parts else a
+@functools.lru_cache(maxsize=16384)
 def artist_key(artist):
     return norm_text(primary_artist(artist))
+@functools.lru_cache(maxsize=16384)
 def title_key(title):
     t = _BRACKETS_JUNK.sub(" ", title or "")
     t = _FEAT.sub(" ", t)
@@ -695,14 +679,12 @@ def classify_outcome(reason, progress, listened, threshold):
     return "none"
 
 
-# ---------------------------------------------------------------- files shipped in the archive (assets/)
 EN.update({" (готовый)": " (reused)", "Ассеты": "Assets", "нет: %s": "no: %s", "Экран волны": "Wave screen",
            "Экран волны не открылся: %s": "The wave screen did not open: %s",
            "панель вкладок не на экране — открыта панель": "the tab bar is not on screen, the panel was opened"})
 
 
 def elyx_asset(name):
-    """(path, None) or (None, bytes) of a file from the archive's assets/. Raises when there is none."""
     from elyx import get_environment
     assets = get_environment().get("assets")
     if assets is None:
@@ -726,7 +708,6 @@ def elyx_asset(name):
 
 
 def asset_bitmap(name):
-    """android Bitmap of an image in assets/, decoded once; None when it cannot be had."""
     cache = _ASSET_BITMAPS
     if name in cache:
         return cache[name]
@@ -745,7 +726,6 @@ _ASSET_BITMAPS = {}
 
 
 def preload_assets(names):
-    """Decodes the pictures in the background, so the wave screen opens without waiting for them."""
     todo = [n for n in names if n not in _ASSET_BITMAPS]
     if not todo:
         return
@@ -759,7 +739,6 @@ def preload_assets(names):
 
 
 def asset_check():
-    """One line for the diagnostics: can images be loaded from the archive?"""
     try:
         path, data = elyx_asset("check.png")
         from android.graphics import BitmapFactory
@@ -773,9 +752,6 @@ def asset_check():
     return line + "; wave/: " + ("ok" if wave is not None else tl("нет: %s") % "wave/spark.png")
 
 
-
-# ---------------------------------------------------------------- vibes (the carousel): genres, names, colours
-# genre key: (Russian name, English name, grammatical gender m/f/n/p, family, language it implies or None)
 VIBE_GENRES = {
     "rusrap": ("Русский рэп", "Russian rap", "m", "rap", "ru"), "foreignrap": ("Зарубежный рэп", "Foreign rap", "m", "rap", "en"),
     "rap": ("Рэп", "Rap", "m", "rap", None), "phonk": ("Фонк", "Phonk", "m", "rap", None), "trap": ("Трэп", "Trap", "m", "rap", None),
@@ -810,7 +786,6 @@ VIBE_GENRES = {
     "soundtrack": ("Саундтреки", "Soundtracks", "p", None, None), "videogame": ("Музыка из игр", "Game music", "f", None, None),
     "latin": ("Латино", "Latin", "n", None, None), "anime": ("Музыка из аниме", "Anime music", "f", None, None),
 }
-# a genre family as a vibe: the key of VIBE_GENRES that names it
 FAMILY_GENRE = {"rap": "rap", "rock": "rock", "pop": "pop", "metal": "metal", "punk": "punk", "alt": "alt", "electro": "electro",
                 "jazz": "jazz", "classic": "classical", "rnb": "rnb", "chill": "relax"}
 _LABEL_GENRE = {
@@ -846,14 +821,12 @@ _IT_GENRE = (("phonk", "phonk"), ("trap", "trap"), ("hip-hop", "rap"), ("hip hop
 
 
 def genre_key(label):
-    """The vibe genre of a Yandex / iTunes genre label, or None."""
     if label.startswith("it:"):
         name = label[3:]
         return next((k for part, k in _IT_GENRE if part in name), None)
     return _LABEL_GENRE.get(label)
 
 
-# mood adjectives by gender (m, f, n, plural); None: the mood is said another way
 _MOOD_ADJ = {
     "sad": ("грустный", "грустная", "грустное", "грустные"), "energetic": ("бодрый", "бодрая", "бодрое", "бодрые"),
     "calm": ("спокойный", "спокойная", "спокойное", "спокойные"), "dark": ("мрачный", "мрачная", "мрачное", "мрачные"),
@@ -881,7 +854,6 @@ VIBE_ORDER = ("m", "g", "f", "l", "a")
 
 
 def vibe_parse(vid):
-    """«m:3|g:rusrap|l:ru» -> {'m': 3, 'g': 'rusrap', 'l': 'ru'}; '' -> {} («Моя волна», no filter)."""
     out = {}
     for part in (vid or "").split("|"):
         if ":" in part:
@@ -907,12 +879,10 @@ def _cap(s):
 
 
 def _mid(name):
-    """A genre name in the middle of a phrase: lower case, except names like «IDM», «K-pop», «R&B»."""
     return name if name[:2].isupper() or name.startswith(("K-", "R&B")) else name[:1].lower() + name[1:]
 
 
 def vibe_name(v, artist=None):
-    """A readable name: «Грустный русский рэп», «Для тренировки: рок», «Только на русском» (or in English)."""
     if v.get("a"):
         return artist or v["a"]
     mi = v.get("m")
@@ -946,7 +916,6 @@ def vibe_name(v, artist=None):
 
 
 def vibe_glyph(v):
-    """Which glyph picture the vibe shows: its genre, else its mood, else its language."""
     if v.get("g"):
         return v["g"]
     if v.get("f"):

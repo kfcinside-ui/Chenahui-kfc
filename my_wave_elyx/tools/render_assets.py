@@ -1,8 +1,3 @@
-"""Renders the wave screen's images into ../assets/wave/. Run from anywhere: python3 render_assets.py [out_dir]
-
-Everything is drawn here from noise and simple shapes (numpy + Pillow); nothing is taken from other apps.
-Sizes are for xxhdpi (3 px per dp); Android scales them for other screens.
-"""
 import math
 import os
 import sys
@@ -13,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFilter
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "assets", "wave")
 
-MOODS = {  # file key: (name, main colour, light colour, dark colour)
+MOODS = {
     "any": ("Любое", (255, 255, 255), (255, 255, 255), (40, 40, 60)),
     "sad": ("Грустное", (74, 92, 255), (150, 175, 255), (18, 22, 110)),
     "energetic": ("Бодрое", (255, 122, 26), (255, 205, 90), (150, 45, 0)),
@@ -24,10 +19,7 @@ ANY_COLORS = [(255, 122, 26), (20, 190, 200), (74, 92, 255), (138, 46, 192), (25
 ANY_ACROSS = [(255, 140, 40), (255, 70, 150), (150, 70, 230), (70, 110, 255), (20, 200, 210)]
 
 
-# ---------------------------------------------------------------- noise
-
 def value_noise(h, w, cell, rng):
-    """Random values on a grid, blended with a quintic curve: smooth everywhere, no seams."""
     gh, gw = h // cell + 2, w // cell + 2
     g = rng.random((gh + 1, gw + 1)).astype(np.float32)
     ys, xs = np.arange(h, dtype=np.float32) / cell, np.arange(w, dtype=np.float32) / cell
@@ -55,7 +47,6 @@ def fbm(h, w, cell, octaves, rng, gain=0.5):
 
 
 def sample(field, ys, xs):
-    """Bilinear lookup with clamped edges."""
     h, w = field.shape
     xs = np.clip(xs, 0, w - 1.001)
     ys = np.clip(ys, 0, h - 1.001)
@@ -81,7 +72,6 @@ def _box(a, k, axis):
 
 
 def blur(a, r):
-    """Gaussian-like blur of a float array (three box passes per axis)."""
     a = a.astype(np.float32)
     if r <= 0:
         return a
@@ -91,11 +81,7 @@ def blur(a, r):
     return a
 
 
-# ---------------------------------------------------------------- smoke background
-
 def smoke(w, h, seed):
-    """Soft silk smoke on transparency: long ribbons along iso-lines of a smoothly warped, low-frequency noise
-    field, each with a thin brighter core and a wide glow; strongest in the upper part of the screen."""
     rng = np.random.default_rng(seed)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     q1 = fbm(h, w, 560, 3, rng)
@@ -109,12 +95,12 @@ def smoke(w, h, seed):
     for lvl, gain, wid in ((0.24, 0.55, 0.035), (0.38, 1.0, 0.028), (0.52, 0.8, 0.04), (0.66, 0.9, 0.03), (0.80, 0.45, 0.045)):
         ribbons += gain * np.exp(-((n - lvl) / wid) ** 2)
         cores += gain * np.exp(-((n - lvl) / (wid * 0.2)) ** 2)
-    presence = fbm(h, w, 420, 3, rng)       # ribbons fade in and out along their length
+    presence = fbm(h, w, 420, 3, rng)
     pres = np.clip((presence - 0.16) * 1.8, 0, 1) ** 1.5
     v = blur(ribbons, 7) * 0.24 + blur(cores, 1.6) * 0.45 + blur(cores, 10) * 0.45 + blur(ribbons, 34) * 0.30
     v *= pres
-    v += fbm(h, w, 700, 2, rng) * 0.16 * np.clip(1.2 - yy / h, 0, 1)   # faint fog, more of it up top
-    fade = np.clip(1.12 - yy / (h * 0.80), 0.0, 1.0) ** 1.2   # the lower part stays dark for the carousel
+    v += fbm(h, w, 700, 2, rng) * 0.16 * np.clip(1.2 - yy / h, 0, 1)
+    fade = np.clip(1.12 - yy / (h * 0.80), 0.0, 1.0) ** 1.2
     v = np.clip(v * fade, 0, 1)
     a = (v ** 0.9 * 185).astype(np.uint8)
     rgb = np.empty((h, w, 3), np.uint8)
@@ -122,11 +108,7 @@ def smoke(w, h, seed):
     return Image.fromarray(np.dstack([rgb, a]), "RGBA")
 
 
-# ---------------------------------------------------------------- puffy 3D shading
-
 def shade(mask, base, light, dark, inflate=(6, 14, 26), spec=0.75, gloss=40.0, sweep=None, linear=False):
-    """Lights a flat mask as if it were inflated: height from blurred copies of the mask, normals from its slope,
-    one key light from the top left, specular highlight and a darker rim. `sweep` colours by angle instead."""
     m = np.asarray(mask, dtype=np.float32) / 255.0
     h = sum(blur(m, r) for r in inflate) / len(inflate)
     h = h * m
@@ -185,8 +167,6 @@ def supersampled(size, draw_fn, ss=3):
     return big.resize((size, size), Image.LANCZOS)
 
 
-# ---------------------------------------------------------------- mood icons
-
 def icon_mask(key, n):
     def sun(d, s):
         c = s / 2
@@ -241,7 +221,6 @@ def mood_icon(key, n=180):
     mask = icon_mask(key, n)
     if key == "any":
         img = shade(mask, base, (255, 255, 255), (30, 30, 50), inflate=(10, 24, 40), spec=0.9, gloss=30, sweep=ANY_COLORS)
-        # milky core, like the 1.7.1 orb
         core = Image.new("L", (n, n), 0)
         ImageDraw.Draw(core).ellipse((n * 0.30, n * 0.30, n * 0.70, n * 0.70), fill=150)
         core = core.filter(ImageFilter.GaussianBlur(n * 0.08))
@@ -253,17 +232,14 @@ def mood_icon(key, n=180):
     return with_shadow(img, offset=(0, int(n * 0.05)), radius=int(n * 0.06), alpha=0.5)
 
 
-# ---------------------------------------------------------------- carousel domes
-
 def dome(key, w=300, h=500):
-    """A tall arch in the mood colour: lit from the top left, glowing, fading into the dark towards the bottom."""
     _, base, light, dark = MOODS[key]
     pad = 60
     W, H = w + pad * 2, h + pad
     m = Image.new("L", (W * 2, H * 2), 0)
     d = ImageDraw.Draw(m)
     x0, x1, y0 = pad * 2, (pad + w) * 2, pad * 2
-    r = w  # half width, doubled scale
+    r = w
     d.ellipse((x0, y0, x1, y0 + 2 * r), fill=255)
     d.rectangle((x0, y0 + r, x1, H * 2), fill=255)
     m = m.resize((W, H), Image.LANCZOS)
@@ -284,10 +260,7 @@ def dome(key, w=300, h=500):
     return out
 
 
-# ---------------------------------------------------------------- small things
-
 def sparkle(n=150):
-    """The hint row's spark: two four-point stars on a soft dark-blue glow."""
     img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     g = Image.new("L", (n, n), 0)
     ImageDraw.Draw(g).ellipse((n * 0.24, n * 0.24, n * 0.76, n * 0.76), fill=140)
@@ -322,7 +295,6 @@ def bubble(n=48):
 
 
 def deep_plate(w=990, h=330, seed=7):
-    """Background of the top streak stage («Бездна»): dark blue depth, light caustics from above, no gold."""
     rng = np.random.default_rng(seed)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     t = yy / h
@@ -348,17 +320,13 @@ def supersampled_rect(w, h, r, ss=3):
     return big.resize((w, h), Image.LANCZOS)
 
 
-# ---------------------------------------------------------------- vibe carousel (Yandex-like domes and glyphs)
-
-VIBE_COLORS = {  # dome colour per mood; «neutral» is a vibe without a mood, «artist» an artist's vibe
+VIBE_COLORS = {
     "sad": (22, 20, 178), "energetic": (214, 70, 8), "calm": (0, 128, 146), "dark": (176, 0, 44),
     "neutral": (84, 104, 146), "artist": (84, 44, 178),
 }
 
 
 def vibe_dome(key, w=360, h=600):
-    """An asymmetric hill: the top rises to a peak right of the middle and falls steeply on the right, where a thin
-    light rim runs along the edge; to the left and to the bottom the colour sinks into black."""
     col = np.array(VIBE_COLORS[key], np.float32)
     ss = 2
     W, H = w * ss, h * ss
@@ -370,11 +338,9 @@ def vibe_dome(key, w=360, h=600):
     top = yb - b * np.sqrt(np.clip(1 - t * t, 0, 1))
     right = xc + ar
     inside = (yy >= top) & (xx <= right)
-    # soft edge (anti-aliased) from the distance to the top curve and to the right side
     edge = np.minimum(np.clip((yy - top) / 3.0, 0, 1), np.clip((right - xx) / 3.0, 0, 1))
     m = np.where(inside, edge, 0.0)
     m[yy < top - 1] = 0
-    # light: strongest just under the top-right edge, darker towards the left and the bottom
     lx, ly = W * 0.74, H * 0.20
     d = np.sqrt(((xx - lx) / (W * 0.62)) ** 2 + ((yy - ly) / (H * 0.62)) ** 2)
     light = np.clip(1.15 - d, 0, 1) ** 1.3
@@ -383,7 +349,6 @@ def vibe_dome(key, w=360, h=600):
     a_ = m * left_fade * down_fade
     rgb = col[None, None, :] * (0.35 + 0.9 * light[..., None])
     rgb = rgb + (255 - rgb) * np.clip(light - 0.85, 0, 1)[..., None] * 0.4
-    # the rim: a thin bright line along the top-right edge
     dist_top = np.abs(yy - top)
     dist_right = np.abs(xx - right)
     on_curve = np.exp(-(dist_top / 2.2) ** 2) * (xx > W * 0.38) * (xx <= right + 1)
@@ -406,70 +371,70 @@ def _glyph_mask(kind, n):
     im = Image.new("L", (s, s), 0)
     d = ImageDraw.Draw(im)
     P = lambda pts: [(x * s, y * s) for x, y in pts]
-    if kind == "any":            # three gently bowed lines, the widest on top
+    if kind == "any":
         for y, w in ((0.30, 0.86), (0.50, 0.70), (0.70, 0.52)):
             pts = [(0.5 - w / 2 + w * i / 30.0, y + 0.035 * math.sin(math.pi * i / 30.0)) for i in range(31)]
             d.line(P(pts), fill=255, width=int(0.075 * s), joint="curve")
-    elif kind == "rap":          # a stencil letter with a cut
+    elif kind == "rap":
         d.polygon(P([(0.18, 0.12), (0.62, 0.12), (0.80, 0.30), (0.62, 0.48), (0.84, 0.88), (0.60, 0.88), (0.44, 0.54), (0.40, 0.54), (0.40, 0.88), (0.18, 0.88)]), fill=255)
         d.rectangle((0.40 * s, 0.27 * s, 0.56 * s, 0.38 * s), fill=0)
-    elif kind == "rock":         # a zigzag bolt
+    elif kind == "rock":
         d.polygon(P([(0.40, 0.06), (0.86, 0.06), (0.62, 0.40), (0.84, 0.40), (0.28, 0.94), (0.44, 0.52), (0.16, 0.52)]), fill=255)
-    elif kind == "pop":          # a puffy four-point burst
+    elif kind == "pop":
         d.polygon(P([(0.5, 0.04), (0.62, 0.38), (0.96, 0.5), (0.62, 0.62), (0.5, 0.96), (0.38, 0.62), (0.04, 0.5), (0.38, 0.38)]), fill=255)
         d.ellipse((0.30 * s, 0.30 * s, 0.70 * s, 0.70 * s), fill=255)
-    elif kind == "electro":      # stepped blocks
+    elif kind == "electro":
         for x0, y0, x1, y1 in ((0.12, 0.56, 0.36, 0.88), (0.38, 0.34, 0.62, 0.88), (0.64, 0.12, 0.88, 0.88)):
             d.rounded_rectangle((x0 * s, y0 * s, x1 * s, y1 * s), int(0.05 * s), fill=255)
-    elif kind == "metal":        # a jagged crown
+    elif kind == "metal":
         d.polygon(P([(0.08, 0.90), (0.08, 0.30), (0.28, 0.52), (0.40, 0.10), (0.54, 0.48), (0.70, 0.18), (0.92, 0.56), (0.92, 0.90)]), fill=255)
-    elif kind == "punk":         # an angular N-bolt
+    elif kind == "punk":
         d.polygon(P([(0.14, 0.88), (0.30, 0.12), (0.52, 0.56), (0.64, 0.12), (0.90, 0.12), (0.70, 0.88), (0.50, 0.46), (0.40, 0.88)]), fill=255)
-    elif kind == "alt":          # a splat
+    elif kind == "alt":
         for cx, cy, r in ((0.5, 0.52, 0.30), (0.26, 0.30, 0.15), (0.76, 0.26, 0.13), (0.82, 0.70, 0.12), (0.22, 0.76, 0.11)):
             d.ellipse(((cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s), fill=255)
-    elif kind == "jazz":         # a hook with a ball
+    elif kind == "jazz":
         d.arc((0.20 * s, 0.30 * s, 0.70 * s, 0.92 * s), 20, 200, fill=255, width=int(0.15 * s))
         d.rectangle((0.55 * s, 0.10 * s, 0.70 * s, 0.62 * s), fill=255)
         d.ellipse((0.62 * s, 0.04 * s, 0.90 * s, 0.30 * s), fill=255)
-    elif kind == "classic":      # an arch on columns
+    elif kind == "classic":
         d.rectangle((0.14 * s, 0.40 * s, 0.86 * s, 0.90 * s), fill=255)
         d.pieslice((0.14 * s, 0.10 * s, 0.86 * s, 0.72 * s), 180, 360, fill=255)
         d.rounded_rectangle((0.38 * s, 0.50 * s, 0.62 * s, 0.92 * s), int(0.1 * s), fill=0)
-    elif kind == "rnb":          # a split heart
+    elif kind == "rnb":
         d.ellipse((0.08 * s, 0.14 * s, 0.52 * s, 0.56 * s), fill=255)
         d.ellipse((0.48 * s, 0.14 * s, 0.92 * s, 0.56 * s), fill=255)
         d.polygon(P([(0.10, 0.44), (0.90, 0.44), (0.50, 0.92)]), fill=255)
         d.rectangle((0.47 * s, 0.10 * s, 0.53 * s, 0.62 * s), fill=0)
-    elif kind == "chill":        # a cloud
+    elif kind == "chill":
         for cx, cy, r in ((0.32, 0.58, 0.20), (0.52, 0.42, 0.25), (0.72, 0.58, 0.19)):
             d.ellipse(((cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s), fill=255)
         d.rounded_rectangle((0.14 * s, 0.56 * s, 0.88 * s, 0.78 * s), int(0.11 * s), fill=255)
-    elif kind == "ru":           # a stencil «Я»
+    elif kind == "ru":
         d.polygon(P([(0.84, 0.10), (0.84, 0.90), (0.62, 0.90), (0.62, 0.62), (0.46, 0.62), (0.28, 0.90), (0.06, 0.90), (0.30, 0.56),
                      (0.16, 0.44), (0.16, 0.24), (0.32, 0.10)]), fill=255)
         d.rectangle((0.38 * s, 0.27 * s, 0.62 * s, 0.44 * s), fill=0)
-    elif kind == "foreign":      # a stencil «A»
+    elif kind == "foreign":
         d.polygon(P([(0.38, 0.08), (0.62, 0.08), (0.92, 0.92), (0.68, 0.92), (0.60, 0.70), (0.40, 0.70), (0.32, 0.92), (0.08, 0.92)]), fill=255)
         d.polygon(P([(0.50, 0.32), (0.56, 0.52), (0.44, 0.52)]), fill=0)
-    elif kind == "sad":          # a drop with a smaller one
+    elif kind == "sad":
         d.ellipse((0.18 * s, 0.38 * s, 0.70 * s, 0.90 * s), fill=255)
         d.polygon(P([(0.19, 0.58), (0.44, 0.06), (0.69, 0.58)]), fill=255)
         d.ellipse((0.70 * s, 0.20 * s, 0.90 * s, 0.40 * s), fill=255)
-    elif kind == "energetic":    # a burst of rays
+    elif kind == "energetic":
         pts = []
         for i in range(14):
             r = 0.47 if i % 2 == 0 else 0.20
             a = i * math.pi / 7 - math.pi / 2
             pts.append((0.5 + r * math.cos(a), 0.5 + r * math.sin(a)))
         d.polygon(P(pts), fill=255)
-    elif kind == "calm":         # a soft wave blob
+    elif kind == "calm":
         pts = []
         for i in range(41):
             x = 0.06 + 0.88 * i / 40
             pts.append((x, 0.46 + 0.12 * math.sin(i / 40 * 2 * math.pi * 1.2)))
         d.polygon(P(pts + [(0.94, 0.86), (0.06, 0.86)]), fill=255)
-    elif kind == "dark":         # a crescent
+    elif kind == "dark":
         d.ellipse((0.10 * s, 0.10 * s, 0.86 * s, 0.86 * s), fill=255)
         d.ellipse((0.34 * s, 0.00 * s, 1.06 * s, 0.70 * s), fill=0)
     return im.resize((n, n), Image.LANCZOS)
@@ -480,7 +445,6 @@ GLYPHS = ("any", "rap", "rock", "pop", "electro", "metal", "punk", "alt", "jazz"
 
 
 def glyph(kind, color, n=210):
-    """A frosted abstract figure: lighter than its dome, soft blurred edges, a faint light rim and a glow."""
     pad = int(n * 0.18)
     N = n + pad * 2
     m = Image.new("L", (N, N), 0)
@@ -502,9 +466,7 @@ def glyph(kind, color, n=210):
     return Image.fromarray(np.dstack([np.clip(frgb, 0, 255), fa * 255]).astype(np.uint8), "RGBA")
 
 
-# ---- tintable dome: a light body the app multiplies by the vibe colour, and an untinted sheen + rim layer
-
-VIBE_TINTS = {  # vibe colour per mood (the app keeps the same table)
+VIBE_TINTS = {
     "sad": (40, 44, 210), "energetic": (236, 96, 20), "calm": (0, 150, 168), "dark": (120, 30, 170),
     "happy": (230, 190, 20), "love": (226, 40, 96), "nostalgia": (196, 130, 60), "aggressive": (200, 16, 40),
     "drive": (240, 70, 30), "bold": (214, 30, 150), "night": (36, 40, 140), "dreamy": (150, 110, 230),
@@ -514,8 +476,6 @@ VIBE_TINTS = {  # vibe colour per mood (the app keeps the same table)
 
 
 def vibe_dome_layers(w=360, h=600):
-    """(body, sheen): the body is light grey with alpha (brightest under the top-right edge, sinking into black to
-    the left and down); the sheen is the white rim and the soft highlight, laid over the tinted body."""
     ss = 2
     W, H = w * ss, h * ss
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
@@ -550,7 +510,6 @@ def vibe_dome_layers(w=360, h=600):
 
 
 def multiply(img, rgb):
-    """What the app's multiply colour filter does, for mockups."""
     arr = np.asarray(img, dtype=np.float32).copy()
     arr[..., :3] = arr[..., :3] * (np.array(rgb, np.float32) / 255.0)
     return Image.fromarray(arr.astype(np.uint8), "RGBA")
@@ -567,7 +526,6 @@ def save(img, name, webp=False):
 
 
 def save_la(img, name):
-    """Grey + alpha pictures (glyphs, domes) as two-channel PNG: the app tints them, colour is not needed."""
     os.makedirs(OUT, exist_ok=True)
     r, g, b, a = img.split()
     Image.merge("LA", (r, a)).save(os.path.join(OUT, name), optimize=True)

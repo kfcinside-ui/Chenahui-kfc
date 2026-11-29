@@ -1,4 +1,3 @@
-"""My Wave: storage."""
 import hashlib
 import json
 import math
@@ -39,7 +38,7 @@ from org.telegram.messenger import (
     SharedConfig,
     UserConfig,
 )
-from .core import *  # noqa
+from .core import *
 
 
 class JsonFile:
@@ -67,8 +66,6 @@ class JsonFile:
     def touch(self):
         self.dirty = True
     def save(self, force=False):
-        """The data is turned into text in one fast step under the lock (the UI thread needs that lock too);
-        writing the file happens outside it."""
         with self._save_lock:
             with self.lock:
                 if not self.path or not (self.dirty or force):

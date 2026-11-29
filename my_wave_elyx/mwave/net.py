@@ -1,4 +1,3 @@
-"""My Wave: net."""
 import hashlib
 import json
 import math
@@ -39,8 +38,8 @@ from org.telegram.messenger import (
     SharedConfig,
     UserConfig,
 )
-from .core import *  # noqa
-from .storage import *  # noqa
+from .core import *
+from .storage import *
 
 
 class NetError(Exception):
@@ -213,6 +212,14 @@ class Deezer:
     def _artist(self, name):
         data = self._get("/search/artist", {"q": name, "limit": 1}).get("data") or []
         return data[0] if data else None
+    def artist_picture(self, name):
+        for a in self._get("/search/artist", {"q": primary_artist(name), "limit": 3}).get("data") or []:
+            if not same_artist(name, a.get("name")):
+                continue
+            url = a.get("picture_medium") or a.get("picture_big") or ""
+            if url and "/artist//" not in url:
+                return url
+        return None
     def similar(self, name, limit=40):
         a = self._artist(name)
         if not a:
@@ -263,6 +270,14 @@ class Yandex:
                     year = min(year or y, y)
         labels.sort(key=lambda g: g in _Y_NOT_STYLE)
         return labels, year
+    def artist_cover(self, artist):
+        for x in self._search(primary_artist(artist), "artist", 3):
+            if not same_artist(artist, x.get("name")):
+                continue
+            uri = (x.get("cover") or {}).get("uri") or x.get("ogImage") or ""
+            if uri:
+                return "https://" + uri.replace("%%", "200x200")
+        return None
     def artist_labels(self, artist):
         for x in self._search(primary_artist(artist), "artist", 3):
             if same_artist(artist, x.get("name")):
