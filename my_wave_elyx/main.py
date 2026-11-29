@@ -1007,7 +1007,7 @@ class MyWavePlugin(BasePlugin):
             toast_err(tl("Сначала добавьте каналы-источники"))
             self.open_settings()
             return
-        if self.wave_q.busy("start"):
+        if self.wave_q.busy("start") or getattr(self, "_meme_on", False):
             toast_info(tl("Волна уже настраивается…"))
             return
         seed_ak = seed_tk = None
@@ -1156,9 +1156,24 @@ class MyWavePlugin(BasePlugin):
         if not items:
             toast_err(tl("Telegram не отдал треки — проверьте соединение и запустите ещё раз"))
             return
-        ui(lambda: self._begin(items))
+        if random.random() < MEME_CHANCE and meme_ready():
+            ui(lambda: self._meme_then(lambda: self._begin(items)))
+        else:
+            ui(lambda: self._begin(items))
         self.net_q.submit("enrich", self._enrich_bg)
         self._genre_kick()
+    def _meme_then(self, go):
+        act = self._activity()
+        if act is None:
+            go()
+            return
+        self._meme_on = True
+        self._panel_refresh()
+
+        def after():
+            self._meme_on = False
+            go()
+        play_meme(act, after)
     def _begin(self, items):
         mc = MediaController.getInstance()
         self._last_music_ts = time.time()

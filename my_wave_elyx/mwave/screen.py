@@ -714,7 +714,7 @@ class WaveScreen:
                 pass
         n = p.profile.streak()[0] if p.get_setting("show_streak", True) else -1
         vibes = getattr(p, "vibes", None)
-        return (bool(p.active), bool(p.wave_q.busy("start")), (meta or {}).get("a"), (meta or {}).get("t"), liked,
+        return (bool(p.active), bool(p.wave_q.busy("start")) or bool(getattr(p, "_meme_on", False)), (meta or {}).get("a"), (meta or {}).get("t"), liked,
                 eng.mood(), eng.character(), bool(eng.warm()), n, len(p.catalog.channels),
                 str(p.get_setting("vibe", "") or ""), vibes.version if vibes is not None else 0)
     def _stop_pulses(self, name=None):
@@ -1178,7 +1178,7 @@ class WaveScreen:
         except Exception:
             pass
         self._add(big, top=30)
-        busy = p.wave_q.busy("start")
+        busy = p.wave_q.busy("start") or getattr(p, "_meme_on", False)
         no_src = not p.catalog.channels
         fn = (lambda: p.ui_add_channel_dialog()) if no_src else (lambda: p.start_wave())
         label = tl("Добавить канал-источник") if no_src else (tl("Настраиваю волну…") if busy else tl("Запустить волну"))
@@ -2001,7 +2001,98 @@ class WaveScreen:
             wlog_exc("wave screen bubbles")
 
 
+
+def meme_ready():
+    try:
+        from android.os import Build
+        if int(Build.VERSION.SDK_INT) < 28:
+            return False
+        return elyx_asset("wave/meme.webp") is not None and elyx_asset("wave/meme.m4a") is not None
+    except Exception:
+        return False
+
+
+def play_meme(act, done):
+    state = {"over": False, "mp": None, "root": None}
+
+    def finish():
+        if state["over"]:
+            return
+        state["over"] = True
+        mp = state["mp"]
+        if mp is not None:
+            try:
+                mp.stop()
+            except Exception:
+                pass
+            try:
+                mp.release()
+            except Exception:
+                pass
+        root = state["root"]
+        if root is not None:
+            def gone():
+                try:
+                    if root.getParent() is not None:
+                        root.getParent().removeView(root)
+                except Exception:
+                    pass
+            try:
+                root.animate().alpha(jfloat(0.0)).setDuration(jlong(200)).start()
+                ui(gone, 220)
+            except Exception:
+                gone()
+        try:
+            done()
+        except Exception:
+            wlog_exc("meme done")
+    try:
+        from android.widget import FrameLayout, ImageView
+        from android.graphics import ImageDecoder
+        from android.media import MediaPlayer
+        from android.view import Gravity
+        from android_utils import OnClickListener
+        from java.io import File
+        from org.telegram.messenger import MediaController
+        img, snd = elyx_asset("wave/meme.webp"), elyx_asset("wave/meme.m4a")
+        decor = act.getWindow().getDecorView()
+        drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(File(img.path_str)))
+        try:
+            drawable.setRepeatCount(0)
+        except Exception:
+            pass
+        mc = MediaController.getInstance()
+        cur = mc.getPlayingMessageObject()
+        if cur is not None and not bool(mc.isMessagePaused()):
+            mc.pauseMessage(cur)
+        mp = MediaPlayer()
+        mp.setDataSource(snd.path_str)
+        mp.prepare()
+        state["mp"] = mp
+        root = FrameLayout(act)
+        root.setClickable(True)
+        root.setOnClickListener(OnClickListener(lambda v: finish()))
+        iv = ImageView(act)
+        iv.setScaleType(ImageView.ScaleType.FIT_END)
+        iv.setImageDrawable(drawable)
+        w = int(decor.getWidth()) or int(act.getResources().getDisplayMetrics().widthPixels)
+        h = int(w * drawable.getIntrinsicHeight() / float(max(1, drawable.getIntrinsicWidth())))
+        root.addView(iv, FrameLayout.LayoutParams(-1, h, Gravity.BOTTOM))
+        root.setAlpha(jfloat(0.0))
+        decor.addView(root, FrameLayout.LayoutParams(-1, -1))
+        state["root"] = root
+        root.animate().alpha(jfloat(1.0)).setDuration(jlong(150)).start()
+        drawable.start()
+        mp.start()
+        ui(finish, MEME_MS + 100)
+    except Exception:
+        wlog_exc("meme")
+        finish()
+
+
 __all__ = [
+    'meme_ready',
+    'play_meme',
     'MOOD_COLORS',
     'SCREEN_BG',
     'ABYSS_INK',
