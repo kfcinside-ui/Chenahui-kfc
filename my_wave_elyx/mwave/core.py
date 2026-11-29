@@ -41,7 +41,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.2.8"
+VERSION = "2.2.9"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -134,6 +134,7 @@ MOOD_WEIGHT = 1.0
 MOOD_DIRECT = 1.0
 MEME_CHANCE = 0.5
 MEME_MS = 6000
+MEME_DROP_MS = 3950
 MOOD_ARTIST = 0.6
 MOOD_GENRE = 0.3
 MOOD_LIFT = 1.5
@@ -1000,6 +1001,7 @@ __all__ = [
     'MOOD_DIRECT',
     'MEME_CHANCE',
     'MEME_MS',
+    'MEME_DROP_MS',
     'MOOD_ARTIST',
     'MOOD_GENRE',
     'MOOD_LIFT',

@@ -2025,7 +2025,16 @@ def _asset_path(name, act):
 
 
 def play_meme(act, done):
-    state = {"over": False, "mp": None, "root": None}
+    state = {"over": False, "started": False, "mp": None, "root": None}
+
+    def start():
+        if state["started"]:
+            return
+        state["started"] = True
+        try:
+            done()
+        except Exception:
+            wlog_exc("meme done")
 
     def finish():
         if state["over"]:
@@ -2054,10 +2063,7 @@ def play_meme(act, done):
                 ui(gone, 220)
             except Exception:
                 gone()
-        try:
-            done()
-        except Exception:
-            wlog_exc("meme done")
+        start()
     try:
         from android.widget import FrameLayout, ImageView
         from android.graphics import ImageDecoder
@@ -2096,6 +2102,7 @@ def play_meme(act, done):
         root.animate().alpha(jfloat(1.0)).setDuration(jlong(150)).start()
         drawable.start()
         mp.start()
+        ui(start, MEME_DROP_MS)
         ui(finish, MEME_MS + 100)
     except Exception:
         wlog_exc("meme")
