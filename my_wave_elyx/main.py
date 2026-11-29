@@ -67,6 +67,7 @@ class MyWavePlugin(BasePlugin):
         self.f_cache = JsonFile(os.path.join(self.data_dir, "cache.json"), {}).load()
         self.f_genres = JsonFile(os.path.join(self.data_dir, "genres.json"), {}).load()
         self.f_moods = JsonFile(os.path.join(self.data_dir, "moods.json"), {}).load()
+        self.f_vibes = JsonFile(os.path.join(self.data_dir, "vibes.json"), {}).load()
         self.catalog = Catalog(self.f_catalog)
         self.profile = Profile(self.f_profile)
         self.lastfm = LastFm(self.get_setting)
@@ -77,6 +78,8 @@ class MyWavePlugin(BasePlugin):
         self.genres = TrackGenres(self.f_genres)
         self.moods = MoodBook(self.f_moods)
         self.engine = WaveEngine(self.catalog, self.profile, self.sim, self.get_setting, self.genres, self.moods)
+        self.vibes = VibeBook(self.f_vibes)
+        self._photo_jobs = set()
         try:
             self.engine.migrate_profile()
         except Exception:
@@ -126,6 +129,7 @@ class MyWavePlugin(BasePlugin):
         preload_assets(WAVE_ASSETS)
         self._fg = True
         ui(self._tab_watch_start, 1200)
+        ui(lambda: self._vibes_kick(), 15000)
         wlog("загружен, треков в каталоге: %d, каналов: %d" % (len(self.catalog.items), len(self.catalog.channels)))
         if not self.get_setting("setup_shown", False):
             self._onboard_tries = 0
@@ -309,7 +313,8 @@ class MyWavePlugin(BasePlugin):
                 runner.stop()
     def _flush(self):
         for f in (getattr(self, "f_catalog", None), getattr(self, "f_profile", None),
-                  getattr(self, "f_cache", None), getattr(self, "f_genres", None), getattr(self, "f_moods", None)):
+                  getattr(self, "f_cache", None), getattr(self, "f_genres", None), getattr(self, "f_moods", None),
+                  getattr(self, "f_vibes", None)):
             if f is not None:
                 f.save()
     def _tick_loop(self):
@@ -993,7 +998,7 @@ class MyWavePlugin(BasePlugin):
         except Exception as e:
             self.hook_status["playlist"] = tl("ошибка: %s") % e
             wlog_exc("sync playlist")
-    def start_wave(self, seed_mo=None):
+    def start_wave(self, seed_mo=None, seed_artist=None):
         if not self.catalog.channels:
             toast_err(tl("Сначала добавьте каналы-источники"))
             self.open_settings()
@@ -1008,6 +1013,9 @@ class MyWavePlugin(BasePlugin):
                 seed_ak = artist_key(meta.get("a"))
                 seed_tk = track_key(meta.get("a"), meta.get("t"))
                 self.net_q.submit("seed_sim", lambda: self._safe_net(lambda: self.sim.fetch_similar(meta.get("a"))))
+        if seed_artist:
+            seed_ak, name = seed_artist
+            self.net_q.submit("seed_sim", lambda: self._safe_net(lambda: self.sim.fetch_similar(name)))
         toast_info(tl("Настраиваю волну…"))
         self.wave_q.submit("start", lambda: self._start_bg(seed_ak, seed_tk))
     def stop_wave(self, silent=False):
@@ -1049,6 +1057,7 @@ class MyWavePlugin(BasePlugin):
             for ch in todo:
                 self._index_channel(ch, quick=False)
             self.catalog.rebuild()
+            self._vibes_kick(force=True)
             if any(ch.get("err") for ch in todo):
                 self._index_retry_at = time.time() + 600
             self._refresh_settings()
@@ -1072,10 +1081,14 @@ class MyWavePlugin(BasePlugin):
         use_deezer = self._deezer_on()
         by_mood = []
         try:
-            for _, y_tags, dz_queries, _ in MOODS:
+            for i, (_, y_tags, dz_queries, _) in enumerate(MOODS):
                 rows = []
                 for tag in y_tags:
-                    rows += self.yandex.mood_tracks(tag)
+                    try:
+                        rows += self.yandex.mood_tracks(tag)
+                    except NetError:
+                        if i < MOOD_CORE:
+                            raise
                 for query in dz_queries if use_deezer else ():
                     try:
                         rows += self.deezer.mood_tracks(query)
@@ -1086,11 +1099,12 @@ class MyWavePlugin(BasePlugin):
             self._mood_retry_at = time.time() + 600
             wlog("настроения: пауза 10 минут (%s)" % e)
             return
-        if min(len(rows) for rows in by_mood) < MOOD_MIN_TRACKS:
+        if min(len(rows) for rows in by_mood[:MOOD_CORE]) < MOOD_MIN_TRACKS:
             self._mood_retry_at = time.time() + 600
             wlog("настроения: площадки вернули слишком мало треков")
             return
         self.moods.replace(by_mood)
+        self._vibes_kick(force=True)
         wlog("настроения загружены: " + ", ".join("%s %d" % (m[0], c) for m, c in zip(MOODS, self.moods.counts(), strict=True)))
         self._panel_refresh()
     def _wait_moods(self):
@@ -1108,9 +1122,17 @@ class MyWavePlugin(BasePlugin):
         self._mood_kick()
         return self._wait_moods() if not self.moods.ready() else self.engine.recompute()
     def _no_mood_text(self, mood):
-        if not self.moods.ready():
+        if not self.moods.ready() and mood is not None:
             return tl("Не удалось загрузить настроения — проверьте соединение")
+        vid = str(self.get_setting("vibe", "") or "")
+        if vid:
+            v = vibe_parse(vid)
+            return tl("Нет треков для «%s» — выберите другое") % vibe_name(v, self._vibe_artist_name(v))
         return tl("Нет треков с настроением «%s» — выберите другое") % tl(MOODS[mood][0])
+    def _vibe_artist_name(self, v):
+        if not v.get("a"):
+            return None
+        return next((it.get("name") for it in self.vibes.items() if it["id"] == vibe_id(v)), None)
     def _start_bg(self, seed_ak, seed_tk=None):
         self.wave_acc = UserConfig.selectedAccount
         self._refresh_stale_channels()
@@ -1121,7 +1143,7 @@ class MyWavePlugin(BasePlugin):
         self.engine.new_session(seed_ak, seed_tk)
         cnt = self._recompute_for_mood()
         mood = self.engine.mood()
-        if mood is not None and cnt == 0:
+        if (mood is not None or self.engine.vibe()) and cnt == 0:
             toast_err(self._no_mood_text(mood))
             return
         self._prefetch()
@@ -1210,8 +1232,12 @@ class MyWavePlugin(BasePlugin):
     def _end_wave(self, nothing):
         ended = self._wait_by_stop
         mood = self.engine.mood()
+        vid = str(self.get_setting("vibe", "") or "")
         self.stop_wave(silent=True)
-        if nothing and mood is not None:
+        if nothing and vid:
+            v = vibe_parse(vid)
+            toast_info(tl("Треки для «%s» закончились — волна остановлена") % vibe_name(v, self._vibe_artist_name(v)))
+        elif nothing and mood is not None:
             toast_info(tl("Треки с настроением «%s» закончились — волна остановлена") % tl(MOODS[mood][0]))
         elif nothing:
             toast_info(tl("Подходящие треки закончились — волна остановлена"))
@@ -1944,6 +1970,8 @@ class MyWavePlugin(BasePlugin):
         ui(_do)
     def _set_mode(self, key, value):
         self.set_setting(key, value)
+        if key == "mood":
+            self.set_setting("vibe", ("m:%d" % (int(value) - 1)) if value else "")
         if key == "mood" and value:
             self._mood_kick()
         self.on_mode_changed()
@@ -1961,19 +1989,101 @@ class MyWavePlugin(BasePlugin):
     def _mode_bg(self):
         cnt = self._recompute_for_mood()
         mood = self.engine.mood()
-        if mood is not None and cnt == 0:
+        if (mood is not None or self.engine.vibe()) and cnt == 0:
             toast_err(self._no_mood_text(mood))
             return
+        play_now, self._play_now = getattr(self, "_play_now", False), False
         def _apply():
             if not self.active:
                 return
             self.timeline = self.timeline[: self.ptr + 1]
             self.tentative = []
-            self._sync_playlist()
+            if play_now:
+                self.play_when_ready = True
+                self._refill_tries = 0
+                self._wait_by_stop = False
+            else:
+                self._sync_playlist()
             self.wave_q.submit("refill", self._refill_bg)
         ui(_apply)
         toast_info(tl("Волна перестроена"))
         self.net_q.submit("enrich", self._enrich_bg)
+    # ---- vibes (the carousel)
+    def _vibes_kick(self, force=False):
+        """Rebuilds the carousel's vibes in the background (at most every 10 min unless forced); the screen is
+        refreshed when they change."""
+        vb = getattr(self, "vibes", None)
+        if vb is None or vb.building or not self.catalog.items:
+            return
+        if not force and vb.items() and vb.age() < 600:
+            return
+        vb.building = True
+        def bg():
+            try:
+                items = vb.build(self.engine, self.catalog, self.profile)
+                preload_assets(["wave/glyph_%s.png" % vibe_glyph(vibe_parse(it["id"])) for it in items])
+                scr = getattr(self, "_screen", None)
+                if scr is not None and scr.is_open():
+                    ui(lambda: scr.refresh(force=True))
+            except Exception:
+                wlog_exc("vibes")
+            finally:
+                vb.building = False
+        threading.Thread(target=bg, name="MyWave-vibes", daemon=True).start()
+    def _set_vibe(self, vid, artist_name=None):
+        """A vibe from the carousel: it plays at once. Wave off: it starts with the vibe; wave on: the queue is
+        rebuilt and the next track is one of the vibe's (the current track is not counted as skipped)."""
+        v = vibe_parse(vid)
+        self.set_setting("vibe", vibe_id(v))
+        self.set_setting("mood", (v["m"] + 1) if v.get("m") is not None else 0)
+        if v.get("m") is not None:
+            self._mood_kick()
+        seed = (v["a"], artist_name or v["a"]) if v.get("a") else None
+        if not self.active:
+            self.start_wave(seed_artist=seed)
+            return
+        if seed:
+            self.engine.new_session(seed[0])
+            self.net_q.submit("seed_sim", lambda: self._safe_net(lambda: self.sim.fetch_similar(seed[1])))
+        self._play_now = True
+        self._mode_gen += 1
+        self.wave_q.submit("mode", self._mode_bg)
+    def artist_photo(self, ak, name, done):
+        """The artist's photo (Deezer, kept in my_wave_data/artists/) as a Bitmap for `done`, on the UI thread."""
+        import hashlib as _h
+        folder = os.path.join(self.data_dir, "artists")
+        path = os.path.join(folder, _h.sha1(ak.encode("utf-8")).hexdigest()[:16] + ".jpg")
+        def deliver():
+            try:
+                from android.graphics import BitmapFactory
+                bmp = BitmapFactory.decodeFile(path)
+                if bmp is not None:
+                    ui(lambda: done(bmp))
+            except Exception:
+                wlog_exc("artist photo")
+        if os.path.exists(path):
+            threading.Thread(target=deliver, name="MyWave-photo", daemon=True).start()
+            return
+        if ak in self._photo_jobs or not self._deezer_on():
+            return
+        self._photo_jobs.add(ak)
+        def bg():
+            try:
+                a = self.deezer._artist(name)
+                url = (a or {}).get("picture_medium") or (a or {}).get("picture")
+                if not url:
+                    return
+                import requests
+                r = requests.get(url, timeout=(6, 15), headers=UA)
+                if r.status_code == 200 and r.content:
+                    os.makedirs(folder, exist_ok=True)
+                    with open(path + ".tmp", "wb") as f:
+                        f.write(r.content)
+                    os.replace(path + ".tmp", path)
+                    deliver()
+            except Exception as e:
+                wlog("фото %s: %s" % (name, e), debug=True)
+        self.net_q.submit("photo:" + ak, bg)
     def ui_add_channel_dialog(self, *args, after=None):
         act = self._activity()
         if act is None:

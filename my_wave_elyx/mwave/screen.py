@@ -55,6 +55,8 @@ EN.update({
     "Нет каналов-источников": "No source channels",
     "Добавьте канал — волна возьмёт треки оттуда": "Add a channel and the wave will take tracks from it",
     "Серия · %s": "Streak · %s",
+    "Выберите вайб ниже": "Pick a vibe below",
+    "Волна сразу начнёт его играть": "The wave will play it right away",
     "Выше уровня нет · рекорд %d": "Top level · record %d",
     "до «{name}» {left} · рекорд {best}": "{left} to «{name}» · record {best}",
 })
@@ -63,9 +65,8 @@ def wave_asset(name):
     """A picture of the new wave screen from the archive (assets/wave/), or None: then the old drawing is used."""
     return asset_bitmap("wave/" + name)
 WAVE_ASSETS = ["wave/" + n for n in (
-    "bg_smoke_a.webp", "bg_smoke_b.webp", "spark.png", "bubble.png", "plate_deep.png",
-    "dome_any.png", "dome_sad.png", "dome_energetic.png", "dome_calm.png", "dome_dark.png",
-    "icon_any.png", "icon_sad.png", "icon_energetic.png", "icon_calm.png", "icon_dark.png")]
+    "bg_smoke_a.webp", "bg_smoke_b.webp", "spark.png", "bubble.png", "plate_deep.png", "vdome_body.png", "vdome_sheen.png",
+    "glyph_any.png")]
 # The spark row's phrases: a new one with every new track. Empty: the row shows the mood and what it means.
 PHRASES = []
 MOOD_COLORS = {None: 0xFFB9BECB, "Грустное": 0xFF4A5CFF, "Бодрое": 0xFFFF7A1A, "Спокойное": 0xFF14BEC8, "Мрачное": 0xFF8A2EC0}
@@ -586,6 +587,10 @@ class WaveScreen:
         else:
             self.host.addView(root, lp)
         self.open = True
+        try:
+            self.p._vibes_kick()
+        except Exception:
+            wlog_exc("vibes kick")
         self.refresh(force=True)
         self._start_background()
         if not follow:
@@ -674,8 +679,10 @@ class WaveScreen:
             except Exception:
                 pass
         n = p.profile.streak()[0] if p.get_setting("show_streak", True) else -1
+        vibes = getattr(p, "vibes", None)
         return (bool(p.active), bool(p.wave_q.busy("start")), (meta or {}).get("a"), (meta or {}).get("t"), liked,
-                eng.mood(), eng.character(), bool(eng.warm()), n, len(p.catalog.channels))
+                eng.mood(), eng.character(), bool(eng.warm()), n, len(p.catalog.channels),
+                str(p.get_setting("vibe", "") or ""), vibes.version if vibes is not None else 0)
     def _stop_pulses(self):
         pulses, self.pulses = self.pulses, []
         for an in pulses:
@@ -703,7 +710,7 @@ class WaveScreen:
         else:
             self._start_block()
         self._hint(sig)
-        self._moods()
+        self._vibes()
         from android.view import View
         self.content.addView(View(self.ctx), self._llp(-1, 0, 1.0))     # pushes the streak plate to the bottom
         if sig[8] >= 0:
@@ -971,14 +978,14 @@ class WaveScreen:
         if not self.p.catalog.channels:
             one, two = tl("Нет каналов-источников"), tl("Добавьте канал — волна возьмёт треки оттуда")
         elif sig[0] and sig[2]:
-            name = MOODS[eng.mood()][0] if eng.mood() is not None else MOOD_ANY
-            mood_line = "%s · %s" % (tl(name), tl(self.MOOD_HINTS.get(name, "")))
+            v = vibe_parse(sig[10])
+            vibe_line = vibe_name(v, self.p._vibe_artist_name(v)) if sig[10] else tl("Моя волна")
             if PHRASES:
-                one, two = self._phrase((sig[2], sig[3])), mood_line
+                one, two = self._phrase((sig[2], sig[3])), vibe_line
             else:
-                one, two = mood_line, tl("Настроение волны — листайте ниже")
+                one, two = vibe_line, tl("Вайб волны — листайте ниже")
         else:
-            one, two = tl("Выберите настроение"), tl("Волна подстроится под него")
+            one, two = tl("Выберите вайб ниже"), tl("Волна сразу начнёт его играть")
         row = FrameLayout(self.ctx)
         spark = wave_asset("spark.png")
         iv = ImageView(self.ctx)
@@ -1182,82 +1189,146 @@ class WaveScreen:
             except Exception:
                 pass
         ui(to_selected, 60)
-    def _moods(self):
-        """Moods as a carousel of glowing domes with a puffy icon on top (pictures from the archive), edge to edge;
-        the chosen one is full size, its icon floats and the dome breathes, the others are smaller and dimmer."""
-        if wave_asset("dome_any.png") is None:
+    def _vibes(self):
+        """The vibes as an endless carousel like Yandex Music's: «Моя волна» first, then what the channels can
+        offer (VibeBook). Three or more copies of the row; when scrolling stops in an outer copy the position jumps,
+        without animation, to the same spot of the middle one, so there is no end either way."""
+        body, sheen = wave_asset("vdome_body.png"), wave_asset("vdome_sheen.png")
+        if body is None or sheen is None:
             return self._moods_orbs()
-        from android.widget import LinearLayout, FrameLayout, ImageView, HorizontalScrollView
-        from android.animation import ObjectAnimator, ValueAnimator
-        from android.view.animation import AccelerateDecelerateInterpolator
-        p, eng = self.p, self.p.engine
+        import math as _m
+        from android.widget import LinearLayout, HorizontalScrollView
+        from android.os import Handler, Looper
+        from android_utils import R as JRunnable
+        from org.telegram.messenger import AndroidUtilities
+        p = self.p
+        vb = getattr(p, "vibes", None)
+        items = [{"id": ""}] + (vb.items() if vb is not None else [])
+        cur = str(p.get_setting("vibe", "") or "")
+        sel = next((i for i, it in enumerate(items) if it["id"] == cur), 0)
+        cell_w, cell_h = self.dp(122), self.dp(232)
+        copy_w = cell_w * len(items)
+        screen_w = int(AndroidUtilities.displaySize.x) or self.dp(400)
+        copies = max(3, 2 * int(_m.ceil(screen_w / float(max(1, copy_w)))) + 1)
+        if copies % 2 == 0:
+            copies += 1
+        mid = copies // 2
         hs = HorizontalScrollView(self.ctx)
         hs.setHorizontalScrollBarEnabled(False)
         hs.setOverScrollMode(2)
         hs.setClipChildren(False)
         row = LinearLayout(self.ctx)
         row.setOrientation(0)
-        row.setPadding(self.dp(14), 0, self.dp(14), 0)
         row.setClipChildren(False)
-        cur = (eng.mood() + 1) if eng.mood() is not None else 0
-        names = [MOOD_ANY] + [m[0] for m in MOODS]
-        cell_w, cell_h = self.dp(118), self.dp(200)
-        dome_w, dome_h = self.dp(115), self.dp(153)
-        dome_top = self.dp(30)
-        body_top = dome_top + self.dp(16)
-        icon = self.dp(52)
-
-        def loop(view, prop, a, b, ms):
-            an = ObjectAnimator.ofFloat(view, prop, jarray(jfloat)([a, b]))
-            an.setDuration(jlong(ms))
-            an.setRepeatCount(ValueAnimator.INFINITE)
-            an.setRepeatMode(ValueAnimator.REVERSE)
-            an.setInterpolator(AccelerateDecelerateInterpolator())
-            an.start()
-            self.pulses.append(an)
-        for i, name in enumerate(names):
-            key = WAVE_KEYS.get(name, "any")
-            sel = i == cur
-            cell = FrameLayout(self.ctx)
-            cell.setClipChildren(False)
-            dome = ImageView(self.ctx)
-            dome.setScaleType(ImageView.ScaleType.FIT_XY)
-            dome.setImageBitmap(wave_asset("dome_%s.png" % key) or wave_asset("dome_any.png"))
-            cell.addView(dome, self._lp(dome_w, dome_h, 49, (0, dome_top, 0, 0)))
-            ic_bmp = wave_asset("icon_%s.png" % key)
-            ic = None
-            if ic_bmp is not None:
-                ic = ImageView(self.ctx)
-                ic.setScaleType(ImageView.ScaleType.FIT_XY)
-                ic.setImageBitmap(ic_bmp)
-                cell.addView(ic, self._lp(icon, icon, 49, (0, body_top - int(icon * 0.66), 0, 0)))
-            cell.addView(self._text(tl(name), 14, _sgn(0xFFFFFFFF), "bold", center=True), self._lp(-1, -2, 49, (0, body_top + self.dp(34), 0, 0)))
-            if sel:
-                cell.addView(self._text(tl(self.MOOD_HINTS.get(name, "")), 12, _with_alpha(0xFFFFFFFF, 0.8), "medium", center=True),
-                             self._lp(-1, -2, 49, (0, body_top + self.dp(54), 0, 0)))
-                dome.setPivotY(jfloat(float(dome_h)))
-                loop(dome, "scaleX", 1.0, 1.03, 2200)
-                loop(dome, "scaleY", 1.0, 1.03, 2200)
-                if ic is not None:
-                    loop(ic, "translationY", 0.0, -float(self.dp(5)), 1600)
-            else:
-                cell.setPivotX(jfloat(cell_w / 2.0))
-                cell.setPivotY(jfloat(float(dome_top)))
-                cell.setScaleX(jfloat(0.88))
-                cell.setScaleY(jfloat(0.88))
-                cell.setAlpha(jfloat(0.82))
-            self._click(cell, lambda i=i: p._set_mode("mood", i), swipe=False)
-            row.addView(cell, self._llp(cell_w, cell_h))
+        for _ in range(copies):
+            for i, it in enumerate(items):
+                row.addView(self._vibe_cell(it, i == sel, body, sheen, cell_w), self._llp(cell_w, cell_h))
         hs.addView(row)
         self.content.addView(hs, self._llp(-1, -2, margins=(-self.dp(20), self.dp(6), -self.dp(20), 0)))
+        base = copy_w * mid
+        handler = Handler(Looper.getMainLooper())
+
+        def wrap():
+            try:
+                x = int(hs.getScrollX())
+                lo = base - copy_w // 2
+                if x < lo or x > lo + copy_w:
+                    hs.scrollTo(int((x - lo) % copy_w + lo), 0)
+            except Exception:
+                pass
+        runner = JRunnable(wrap)
+        try:
+            from java import jclass, dynamic_proxy
+
+            class _Scroll(dynamic_proxy(jclass("android.view.View$OnScrollChangeListener"))):
+                def onScrollChange(self, v, x, y, ox, oy):
+                    handler.removeCallbacks(runner)
+                    handler.postDelayed(runner, jlong(180))
+            self._keep.append(_Scroll())
+            hs.setOnScrollChangeListener(self._keep[-1])
+        except Exception:
+            wlog_exc("vibes loop")
+        self._keep.append(runner)
 
         def to_selected():
             try:
-                x = max(0, cell_w * cur + self.dp(14) - (int(hs.getWidth()) - cell_w) // 2)
-                hs.smoothScrollTo(int(x), 0)
+                hs.scrollTo(int(base + sel * cell_w - (int(hs.getWidth()) - cell_w) // 2), 0)
             except Exception:
                 pass
-        ui(to_selected, 60)
+        ui(to_selected, 40)
+    def _vibe_cell(self, it, sel, body, sheen, cell_w):
+        """One vibe: the dome (tinted body + white sheen), the glyph tinted to match (or the artist's photo), the name."""
+        from android.widget import FrameLayout, ImageView
+        from android.graphics import PorterDuff, PorterDuffColorFilter
+        from android.animation import ObjectAnimator, ValueAnimator
+        from android.view.animation import AccelerateDecelerateInterpolator
+        p = self.p
+        v = vibe_parse(it["id"])
+        plain = not it["id"]
+        tint = vibe_tint(v)
+        white = _sgn(0xFFFFFFFF)
+        dome_w, dome_h = self.dp(152), self.dp(212)
+        dome_top = self.dp(34)
+        peak = dome_top + int(dome_h * 0.10)
+        cell = FrameLayout(self.ctx)
+        cell.setClipChildren(False)
+        if not plain:
+            for bmp, tinted in ((body, True), (sheen, False)):
+                iv = ImageView(self.ctx)
+                iv.setScaleType(ImageView.ScaleType.FIT_XY)
+                iv.setImageBitmap(bmp)
+                if tinted:
+                    iv.setColorFilter(PorterDuffColorFilter(jint(_mix(tint, white, 0.12)), PorterDuff.Mode.MULTIPLY))
+                cell.addView(iv, self._lp(dome_w, dome_h, 51, (cell_w // 2 - int(dome_w * 0.56), dome_top, 0, 0)))
+        icon = None
+        if v.get("a"):
+            name = it.get("name") or v["a"]
+            size = self.dp(54)
+            ph = FrameLayout(self.ctx)
+            ph.setBackground(self._round(_mix(tint, _sgn(0xFF000000), 0.35), 0, oval=True, stroke=(self.dp(1), _with_alpha(0xFFFFFFFF, 0.45))))
+            ph.setClipToOutline(True)
+            ph.addView(self._text((name[:1] or "?").upper(), 22, _with_alpha(0xFFFFFFFF, 0.85), "black", center=True), self._lp(-1, -1))
+            photo = ImageView(self.ctx)
+            photo.setScaleType(ImageView.ScaleType.CENTER_CROP)
+            ph.addView(photo, self._lp(-1, -1))
+            cell.addView(ph, self._lp(size, size, 49, (0, peak - int(size * 0.62), 0, 0)))
+            try:
+                p.artist_photo(v["a"], name, lambda bmp, photo=photo: photo.setImageBitmap(bmp))
+            except Exception:
+                wlog_exc("vibe photo")
+            cell.addView(self._text(tl("Исполнитель"), 12, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True),
+                         self._lp(-1, -2, 49, (self.dp(4), peak + self.dp(16), self.dp(4), 0)))
+            label_y = peak + self.dp(32)
+            icon = ph
+        else:
+            name = vibe_name(v) if not plain else tl("Моя волна")
+            g = wave_asset("glyph_%s.png" % vibe_glyph(v)) or wave_asset("glyph_any.png")
+            if g is not None:
+                icon = ImageView(self.ctx)
+                icon.setScaleType(ImageView.ScaleType.FIT_XY)
+                icon.setImageBitmap(g)
+                if not plain:
+                    icon.setColorFilter(PorterDuffColorFilter(jint(_mix(tint, white, 0.45)), PorterDuff.Mode.MULTIPLY))
+                size = self.dp(71 if not plain else 52)
+                top = peak - int(size * 0.66) if not plain else self.dp(16)
+                cell.addView(icon, self._lp(size, size, 49, (0, top, 0, 0)))
+            label_y = peak + self.dp(30) if not plain else self.dp(74)
+        cell.addView(self._text(name, 16, white, "medium", center=True, lines=2), self._lp(-1, -2, 49, (self.dp(6), label_y, self.dp(6), 0)))
+        if sel:
+            cell.setPivotX(jfloat(cell_w / 2.0))
+            cell.setPivotY(jfloat(float(dome_top)))
+            cell.setScaleX(jfloat(1.06))
+            cell.setScaleY(jfloat(1.06))
+            if icon is not None:
+                an = ObjectAnimator.ofFloat(icon, "translationY", jarray(jfloat)([0.0, -float(self.dp(5))]))
+                an.setDuration(jlong(1600))
+                an.setRepeatCount(ValueAnimator.INFINITE)
+                an.setRepeatMode(ValueAnimator.REVERSE)
+                an.setInterpolator(AccelerateDecelerateInterpolator())
+                an.start()
+                self.pulses.append(an)
+        self._click(cell, lambda: p._set_vibe(it["id"], it.get("name")), swipe=False)
+        return cell
     def _wave_icon(self, lines, size, color):
         import math as _m
         from android.graphics import Bitmap, Canvas, Paint, Path
@@ -1505,7 +1576,6 @@ __all__ = [
     '_mix',
     '_mood_color',
     'WaveScreen',
-    'WAVE_KEYS',
     'wave_asset',
     'WAVE_ASSETS',
     'PHRASES',

@@ -42,7 +42,7 @@ from org.telegram.messenger import (
 
 
 
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -113,7 +113,24 @@ MOODS = [
     ("Бодрое", ("energetic", "sport"), ("бодрое", "workout rap", "для тренировки", "motivation"), _Y_ENERGY),
     ("Спокойное", ("relax", "beautiful"), ("спокойная музыка", "chill", "chill rap", "relax"), _Y_CHILL),
     ("Мрачное", ("dark", "aggressive"), ("мрачное", "dark rap", "dark phonk"), ()),
+    ("Весёлое", (), ("весёлая музыка", "happy hits", "good vibes"), ()),
+    ("Про любовь", (), ("про любовь", "love songs", "romantic"), ()),
+    ("Ностальгия", (), ("ностальгия", "nostalgia", "throwback"), ()),
+    ("Агрессивное", ("aggressive",), ("агрессивная музыка", "aggressive", "rage"), ()),
+    ("На драйве", (), ("драйв", "adrenaline", "hype"), _Y_ENERGY),
+    ("Дерзкое", (), ("дерзкий рэп", "swagger", "confidence"), ()),
+    ("Ночное", (), ("ночная музыка", "late night", "night drive"), ()),
+    ("Мечтательное", (), ("мечтательное", "dreamy", "dream pop"), ()),
+    ("Меланхолия", (), ("меланхолия", "melancholic", "melancholy"), ()),
+    ("Для тренировки", ("sport",), ("для тренировки", "workout", "gym"), _Y_ENERGY),
+    ("Для фокуса", (), ("для учёбы", "deep focus", "focus"), _Y_CHILL),
+    ("В дорогу", (), ("в дорогу", "road trip", "driving"), ()),
+    ("Вечеринка", (), ("вечеринка", "party hits", "party"), ("dance", "edmgenre", "house")),
+    ("Перед сном", (), ("перед сном", "sleep", "lullaby"), ("relax", "meditation", "ambientgenre")),
 ]
+MOOD_CORE = 4           # the first four moods must load; the rest may come back thin
+MOOD_KEYS = ["sad", "energetic", "calm", "dark", "happy", "love", "nostalgia", "aggressive", "drive", "bold", "night",
+             "dreamy", "melancholy", "workout", "focus", "road", "party", "sleep"]
 MOOD_WEIGHT = 1.0
 MOOD_DIRECT = 1.0
 MOOD_ARTIST = 0.6
@@ -756,6 +773,210 @@ def asset_check():
     return line + "; wave/: " + ("ok" if wave is not None else tl("нет: %s") % "wave/spark.png")
 
 
+
+# ---------------------------------------------------------------- vibes (the carousel): genres, names, colours
+# genre key: (Russian name, English name, grammatical gender m/f/n/p, family, language it implies or None)
+VIBE_GENRES = {
+    "rusrap": ("Русский рэп", "Russian rap", "m", "rap", "ru"), "foreignrap": ("Зарубежный рэп", "Foreign rap", "m", "rap", "en"),
+    "rap": ("Рэп", "Rap", "m", "rap", None), "phonk": ("Фонк", "Phonk", "m", "rap", None), "trap": ("Трэп", "Trap", "m", "rap", None),
+    "rock": ("Рок", "Rock", "m", "rock", None), "rusrock": ("Русский рок", "Russian rock", "m", "rock", "ru"),
+    "hardrock": ("Хард-рок", "Hard rock", "m", "rock", None), "postrock": ("Пост-рок", "Post-rock", "m", "rock", None),
+    "folkrock": ("Фолк-рок", "Folk rock", "m", "rock", None), "rnr": ("Рок-н-ролл", "Rock and roll", "m", "rock", None),
+    "prog": ("Прог-рок", "Prog rock", "m", "rock", None), "newwave": ("Нью-вейв", "New wave", "m", "rock", None),
+    "stoner": ("Стоунер-рок", "Stoner rock", "m", "rock", None),
+    "metal": ("Метал", "Metal", "m", "metal", None), "numetal": ("Ню-метал", "Nu metal", "m", "metal", None),
+    "metalcore": ("Металкор", "Metalcore", "m", "metal", None), "deathmetal": ("Экстрим-метал", "Extreme metal", "m", "metal", None),
+    "industrial": ("Индастриал", "Industrial", "m", "metal", None), "doom": ("Дум-метал", "Doom metal", "m", "metal", None),
+    "punk": ("Панк", "Punk", "m", "punk", None), "postpunk": ("Пост-панк", "Post-punk", "m", "punk", None),
+    "alt": ("Альтернатива", "Alternative", "f", "alt", None), "indie": ("Инди", "Indie", "n", "alt", None),
+    "posthardcore": ("Пост-хардкор", "Post-hardcore", "m", "alt", None),
+    "pop": ("Поп", "Pop", "m", "pop", None), "ruspop": ("Русский поп", "Russian pop", "m", "pop", "ru"),
+    "kpop": ("K-pop", "K-pop", "m", "pop", None), "disco": ("Диско", "Disco", "n", "pop", None),
+    "hyperpop": ("Гиперпоп", "Hyperpop", "m", "pop", None),
+    "electro": ("Электроника", "Electronica", "f", "electro", None), "dance": ("Танцевальная музыка", "Dance music", "f", "electro", None),
+    "techno": ("Техно", "Techno", "n", "electro", None), "house": ("Хаус", "House", "m", "electro", None),
+    "trance": ("Транс", "Trance", "m", "electro", None), "breakbeat": ("Брейкбит", "Breakbeat", "m", "electro", None),
+    "bass": ("Басс-музыка", "Bass music", "f", "electro", None), "dnb": ("Драм-н-бейс", "Drum and bass", "m", "electro", None),
+    "dubstep": ("Дабстеп", "Dubstep", "m", "electro", None), "triphop": ("Трип-хоп", "Trip-hop", "m", "electro", None),
+    "idm": ("IDM", "IDM", "n", "electro", None), "experimental": ("Экспериментальная музыка", "Experimental", "f", "electro", None),
+    "jazz": ("Джаз", "Jazz", "m", "jazz", None), "classical": ("Классика", "Classical", "f", "classic", None),
+    "rnb": ("R&B", "R&B", "m", "rnb", None), "soul": ("Соул", "Soul", "m", "rnb", None), "funk": ("Фанк", "Funk", "m", "rnb", None),
+    "relax": ("Релакс", "Relax", "m", "chill", None), "meditation": ("Медитация", "Meditation", "f", "chill", None),
+    "lounge": ("Лаунж", "Lounge", "m", "chill", None), "ambient": ("Эмбиент", "Ambient", "m", "chill", None),
+    "newage": ("Нью-эйдж", "New age", "m", "chill", None),
+    "shanson": ("Шансон", "Chanson", "m", None, "ru"), "estrada": ("Эстрада", "Estrada", "f", None, "ru"),
+    "folk": ("Фолк", "Folk", "m", None, None), "reggae": ("Регги", "Reggae", "n", None, None),
+    "country": ("Кантри", "Country", "n", None, None), "blues": ("Блюз", "Blues", "m", None, None),
+    "soundtrack": ("Саундтреки", "Soundtracks", "p", None, None), "videogame": ("Музыка из игр", "Game music", "f", None, None),
+    "latin": ("Латино", "Latin", "n", None, None), "anime": ("Музыка из аниме", "Anime music", "f", None, None),
+}
+# a genre family as a vibe: the key of VIBE_GENRES that names it
+FAMILY_GENRE = {"rap": "rap", "rock": "rock", "pop": "pop", "metal": "metal", "punk": "punk", "alt": "alt", "electro": "electro",
+                "jazz": "jazz", "classic": "classical", "rnb": "rnb", "chill": "relax"}
+_LABEL_GENRE = {
+    "rusrap": "rusrap", "foreignrap": "foreignrap", "rap": "rap", "phonkgenre": "phonk", "phonk": "phonk", "trap": "trap",
+    "allrock": "rock", "rock": "rock", "rusrock": "rusrock", "ukrrock": "rock", "hardrock": "hardrock", "postrock": "postrock",
+    "folkrock": "folkrock", "rnr": "rnr", "prog": "prog", "newwave": "newwave", "stonerrock": "stoner",
+    "metal": "metal", "classicmetal": "metal", "progmetal": "metal", "epicmetal": "metal", "folkmetal": "metal",
+    "gothicmetal": "metal", "sludgemetal": "metal", "postmetal": "metal", "alternativemetal": "metal", "thrashmetal": "metal",
+    "numetal": "numetal", "metalcoregenre": "metalcore", "deathmetal": "deathmetal", "blackmetal": "deathmetal",
+    "industrial": "industrial", "doommetal": "doom",
+    "punk": "punk", "postpunk": "postpunk", "alternative": "alt", "indie": "indie", "local-indie": "indie",
+    "posthardcore": "posthardcore", "hardcore": "posthardcore",
+    "pop": "pop", "ruspop": "ruspop", "kpop": "kpop", "disco": "disco", "hyperpopgenre": "hyperpop",
+    "electronics": "electro", "dance": "dance", "edmgenre": "dance", "techno": "techno", "house": "house", "trance": "trance",
+    "breakbeatgenre": "breakbeat", "bassgenre": "bass", "ukgaragegenre": "bass", "dnb": "dnb", "dubstep": "dubstep",
+    "triphopgenre": "triphop", "idmgenre": "idm", "experimental": "experimental",
+    "jazz": "jazz", "tradjazz": "jazz", "conjazz": "jazz", "bebopgenre": "jazz", "vocaljazz": "jazz", "smoothjazz": "jazz",
+    "bigbands": "jazz", "bestofjazz": "jazz", "classicalmusic": "classical", "classical": "classical", "modern": "classical",
+    "classicalmasterpieces": "classical", "rnb": "rnb", "soul": "soul", "funk": "funk",
+    "relax": "relax", "meditation": "meditation", "lounge": "lounge", "ambientgenre": "ambient", "newage": "newage",
+    "shanson": "shanson", "estrada": "estrada", "rusestrada": "estrada", "folk": "folk", "rusfolk": "folk", "folkgenre": "folk",
+    "reggae": "reggae", "country": "country", "blues": "blues", "soundtrack": "soundtrack", "films": "soundtrack",
+    "tvseries": "soundtrack", "videogame": "videogame", "latinfolk": "latin", "latin": "latin", "animemusic": "anime",
+}
+_IT_GENRE = (("phonk", "phonk"), ("trap", "trap"), ("hip-hop", "rap"), ("hip hop", "rap"), ("rap", "rap"),
+             ("hard rock", "hardrock"), ("metal", "metal"), ("punk", "punk"), ("rock", "rock"), ("alternative", "alt"),
+             ("indie", "indie"), ("k-pop", "kpop"), ("disco", "disco"), ("house", "house"), ("techno", "techno"),
+             ("trance", "trance"), ("dubstep", "dubstep"), ("drum", "dnb"), ("dance", "dance"), ("electronic", "electro"),
+             ("jazz", "jazz"), ("classical", "classical"), ("r&b", "rnb"), ("soul", "soul"), ("funk", "funk"),
+             ("ambient", "ambient"), ("new age", "newage"), ("reggae", "reggae"), ("country", "country"), ("blues", "blues"),
+             ("soundtrack", "soundtrack"), ("anime", "anime"), ("latin", "latin"), ("chanson", "shanson"), ("folk", "folk"),
+             ("singer/songwriter", "folk"), ("pop", "pop"))
+
+
+def genre_key(label):
+    """The vibe genre of a Yandex / iTunes genre label, or None."""
+    if label.startswith("it:"):
+        name = label[3:]
+        return next((k for part, k in _IT_GENRE if part in name), None)
+    return _LABEL_GENRE.get(label)
+
+
+# mood adjectives by gender (m, f, n, plural); None: the mood is said another way
+_MOOD_ADJ = {
+    "sad": ("грустный", "грустная", "грустное", "грустные"), "energetic": ("бодрый", "бодрая", "бодрое", "бодрые"),
+    "calm": ("спокойный", "спокойная", "спокойное", "спокойные"), "dark": ("мрачный", "мрачная", "мрачное", "мрачные"),
+    "happy": ("весёлый", "весёлая", "весёлое", "весёлые"),
+    "nostalgia": ("ностальгический", "ностальгическая", "ностальгическое", "ностальгические"),
+    "aggressive": ("агрессивный", "агрессивная", "агрессивное", "агрессивные"), "bold": ("дерзкий", "дерзкая", "дерзкое", "дерзкие"),
+    "night": ("ночной", "ночная", "ночное", "ночные"), "dreamy": ("мечтательный", "мечтательная", "мечтательное", "мечтательные"),
+    "melancholy": ("меланхоличный", "меланхоличная", "меланхоличное", "меланхоличные"),
+}
+_MOOD_SUFFIX = {"love": "про любовь", "drive": "на драйве"}
+_MOOD_PREFIX = {"workout": "Для тренировки", "focus": "Для фокуса", "road": "В дорогу", "party": "Вечеринка", "sleep": "Перед сном"}
+_MOOD_EN = {"sad": "Sad", "energetic": "Energetic", "calm": "Calm", "dark": "Dark", "happy": "Happy", "nostalgia": "Nostalgic",
+            "aggressive": "Aggressive", "bold": "Bold", "night": "Night", "dreamy": "Dreamy", "melancholy": "Melancholic"}
+_MOOD_EN_SUFFIX = {"love": "love songs", "drive": "for the drive"}
+_MOOD_EN_PREFIX = {"workout": "Workout", "focus": "Focus", "road": "Road trip", "party": "Party", "sleep": "Bedtime"}
+_LANG_ADJ = {"ru": ("русский", "русская", "русское", "русские"), "en": ("зарубежный", "зарубежная", "зарубежное", "зарубежные")}
+_GENDER = {"m": 0, "f": 1, "n": 2, "p": 3}
+VIBE_TINTS = {
+    "sad": 0xFF282CD2, "energetic": 0xFFEC6014, "calm": 0xFF0096A8, "dark": 0xFF781EAA, "happy": 0xFFE6BE14,
+    "love": 0xFFE22860, "nostalgia": 0xFFC4823C, "aggressive": 0xFFC81028, "drive": 0xFFF0461E, "bold": 0xFFD61E96,
+    "night": 0xFF24288C, "dreamy": 0xFF966EE6, "melancholy": 0xFF506EA0, "workout": 0xFF78BE1E, "focus": 0xFF00A082,
+    "road": 0xFFDC961E, "party": 0xFFE628C8, "sleep": 0xFF3C4696, "neutral": 0xFF5C709C, "artist": 0xFF6034C4,
+}
+VIBE_ORDER = ("m", "g", "f", "l", "a")
+
+
+def vibe_parse(vid):
+    """«m:3|g:rusrap|l:ru» -> {'m': 3, 'g': 'rusrap', 'l': 'ru'}; '' -> {} («Моя волна», no filter)."""
+    out = {}
+    for part in (vid or "").split("|"):
+        if ":" in part:
+            k, v = part.split(":", 1)
+            if k == "m":
+                try:
+                    i = int(v)
+                except ValueError:
+                    continue
+                if 0 <= i < len(MOODS):
+                    out["m"] = i
+            elif k in ("g", "f", "l", "a") and v:
+                out[k] = v
+    return out
+
+
+def vibe_id(v):
+    return "|".join("%s:%s" % (k, v[k]) for k in VIBE_ORDER if v.get(k) is not None)
+
+
+def _cap(s):
+    return s[:1].upper() + s[1:]
+
+
+def _mid(name):
+    """A genre name in the middle of a phrase: lower case, except names like «IDM», «K-pop», «R&B»."""
+    return name if name[:2].isupper() or name.startswith(("K-", "R&B")) else name[:1].lower() + name[1:]
+
+
+def vibe_name(v, artist=None):
+    """A readable name: «Грустный русский рэп», «Для тренировки: рок», «Только на русском» (or in English)."""
+    if v.get("a"):
+        return artist or v["a"]
+    mi = v.get("m")
+    mk = MOOD_KEYS[mi] if mi is not None else None
+    gk = v.get("g") or (FAMILY_GENRE.get(v["f"]) if v.get("f") else None)
+    lang = v.get("l")
+    if gk is None and mk is None:
+        return tl("Только на русском") if lang == "ru" else (tl("Зарубежное") if lang == "en" else tl("Моя волна"))
+    if is_ru():
+        if gk is None:
+            return MOODS[mi][0] + (" на русском" if lang == "ru" else (": зарубежное" if lang == "en" else ""))
+        g, _, gen, _, _ = VIBE_GENRES[gk]
+        gi = _GENDER[gen]
+        adj = ([_MOOD_ADJ[mk][gi]] if mk in _MOOD_ADJ else []) + ([_LANG_ADJ[lang][gi]] if lang else [])
+        phrase = _cap(" ".join(adj + [_mid(g)])) if adj else g
+        if mk in _MOOD_SUFFIX:
+            phrase += " " + _MOOD_SUFFIX[mk]
+        if mk in _MOOD_PREFIX:
+            phrase = _MOOD_PREFIX[mk] + ": " + _mid(phrase)
+        return phrase
+    if gk is None:
+        return tl(MOODS[mi][0]) + (" in Russian" if lang == "ru" else (": foreign" if lang == "en" else ""))
+    g = VIBE_GENRES[gk][1]
+    adj = ([_MOOD_EN[mk]] if mk in _MOOD_EN else []) + (["Russian" if lang == "ru" else "foreign"] if lang else [])
+    phrase = _cap(" ".join(adj + [g if g.startswith("Russian") else _mid(g)])) if adj else g
+    if mk in _MOOD_EN_SUFFIX:
+        phrase += " " + _MOOD_EN_SUFFIX[mk]
+    if mk in _MOOD_EN_PREFIX:
+        phrase = _MOOD_EN_PREFIX[mk] + ": " + _mid(phrase)
+    return phrase
+
+
+def vibe_glyph(v):
+    """Which glyph picture the vibe shows: its genre, else its mood, else its language."""
+    if v.get("g"):
+        return v["g"]
+    if v.get("f"):
+        return FAMILY_GENRE.get(v["f"], "any")
+    if v.get("m") is not None:
+        return MOOD_KEYS[v["m"]]
+    if v.get("l"):
+        return "ru" if v["l"] == "ru" else "foreign"
+    return "any"
+
+
+def vibe_tint(v):
+    if v.get("a"):
+        return VIBE_TINTS["artist"]
+    if v.get("m") is not None:
+        return VIBE_TINTS.get(MOOD_KEYS[v["m"]], VIBE_TINTS["neutral"])
+    return VIBE_TINTS["neutral"]
+
+
+EN.update({
+    "Весёлое": "Happy", "Про любовь": "Love songs", "Ностальгия": "Nostalgia", "Агрессивное": "Aggressive",
+    "На драйве": "On the drive", "Дерзкое": "Bold", "Ночное": "Night", "Мечтательное": "Dreamy", "Меланхолия": "Melancholy",
+    "Для тренировки": "Workout", "Для фокуса": "Focus", "В дорогу": "Road trip", "Вечеринка": "Party", "Перед сном": "Bedtime",
+    "Только на русском": "Only in Russian", "Зарубежное": "Only foreign", "Исполнитель": "Artist",
+    "Вайб волны — листайте ниже": "The wave's vibe: swipe below",
+    "Нет треков для «%s» — выберите другое": "No tracks for «%s», pick another one",
+    "Треки для «%s» закончились — волна остановлена": "Tracks for «%s» ran out, the wave stopped",
+})
+
+
 __all__ = [
     'VERSION',
     'DAY',
@@ -884,4 +1105,28 @@ __all__ = [
     '_ASSET_BITMAPS',
     'asset_check',
     'preload_assets',
+    'MOOD_CORE',
+    'MOOD_KEYS',
+    'VIBE_GENRES',
+    'FAMILY_GENRE',
+    '_LABEL_GENRE',
+    '_IT_GENRE',
+    'genre_key',
+    '_MOOD_ADJ',
+    '_MOOD_SUFFIX',
+    '_MOOD_PREFIX',
+    '_MOOD_EN',
+    '_MOOD_EN_SUFFIX',
+    '_MOOD_EN_PREFIX',
+    '_LANG_ADJ',
+    '_GENDER',
+    'VIBE_TINTS',
+    'VIBE_ORDER',
+    'vibe_parse',
+    'vibe_id',
+    '_cap',
+    '_mid',
+    'vibe_name',
+    'vibe_glyph',
+    'vibe_tint',
 ]

@@ -566,15 +566,25 @@ def save(img, name, webp=False):
     return path
 
 
+def save_la(img, name):
+    """Grey + alpha pictures (glyphs, domes) as two-channel PNG: the app tints them, colour is not needed."""
+    os.makedirs(OUT, exist_ok=True)
+    r, g, b, a = img.split()
+    Image.merge("LA", (r, a)).save(os.path.join(OUT, name), optimize=True)
+
+
 def main():
+    import glyphs
     save(smoke(540, 1200, 77), "bg_smoke_a.webp", webp=True)
     save(smoke(540, 1200, 23), "bg_smoke_b.webp", webp=True)
-    for key in MOODS:
-        save(dome(key), "dome_%s.png" % key)
-        save(mood_icon(key), "icon_%s.png" % key)
     save(sparkle(), "spark.png")
     save(bubble(), "bubble.png")
     save(deep_plate(), "plate_deep.png")
+    body, sheen = vibe_dome_layers(430, 600)
+    save_la(body, "vdome_body.png")
+    save_la(sheen, "vdome_sheen.png")
+    for kind in glyphs.GLYPHS:
+        save_la(glyphs.render(kind, 128, white=(kind == "any")), "glyph_%s.png" % kind)
     total = sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT))
     print("assets in %s: %d files, %.0f KB" % (OUT, len(os.listdir(OUT)), total / 1024.0))
 

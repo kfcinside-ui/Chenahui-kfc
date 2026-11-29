@@ -251,6 +251,8 @@ class MoodBook:
     def ready(self):
         return bool(self.jf.data["t"])
     def stale(self, now=None):
+        if int(self.jf.data.get("n", MOOD_CORE)) != len(MOODS):
+            return True             # moods were added: fetch them once
         return (now or time.time()) - self.jf.data["ts"] >= self.TTL
     def replace(self, by_mood, now=None):
         tracks, artists = {}, {}
@@ -269,6 +271,7 @@ class MoodBook:
             self.jf.data["t"] = tracks
             self.jf.data["a"] = artists
             self.jf.data["ts"] = int(now or time.time())
+            self.jf.data["n"] = len(MOODS)
             self.jf.touch()
         self._rebase()
     def level(self, tk, ak, mood):
@@ -276,9 +279,9 @@ class MoodBook:
         if mask:
             return MOOD_DIRECT if mask >> mood & 1 else 0.0
         row = self.jf.data["a"].get(ak) if ak else None
-        if not row or sum(row) < MOOD_MIN_ARTIST or not self.base[mood]:
+        if not row or sum(row) < MOOD_MIN_ARTIST or mood >= len(self.base) or not self.base[mood]:
             return None
-        share = (row[mood] + 0.5 * self.base[mood]) / (sum(row) + 0.5)
+        share = ((row[mood] if mood < len(row) else 0) + 0.5 * self.base[mood]) / (sum(row) + 0.5)
         return MOOD_ARTIST if share >= MOOD_LIFT * self.base[mood] else 0.0
     def counts(self):
         out = [0] * len(MOODS)
@@ -306,6 +309,140 @@ def softmax_pick(pool, rng, tau=0.35):
         if acc >= r:
             return pk
     return pool[-1][1]
+VIBE_MIN_TRACKS = 10
+VIBE_MIN_ARTISTS = 2
+VIBE_ARTIST_TRACKS = 5
+VIBE_MAX_SINGLE = 26
+VIBE_MAX = 46
+VIBE_MAX_ARTISTS = 8
+VIBE_SAME = 0.9
+
+
+class VibeBook:
+    """The carousel's vibes, made from what the source channels hold: every genre, mood and language of the tracks
+    and their pairs and triples, kept only with at least 10 tracks by at least 2 artists (an artist: 5 tracks), a
+    combination dropped when it is nearly all of a wider one. Shuffled once a day; saved in vibes.json."""
+
+    def __init__(self, jf):
+        self.jf = jf
+        jf.data.setdefault("items", [])
+        jf.data.setdefault("ts", 0)
+        self.lock = threading.Lock()
+        self.version = 0
+        self.building = False
+
+    def items(self):
+        return list(self.jf.data.get("items") or [])
+
+    def age(self):
+        return time.time() - float(self.jf.data.get("ts") or 0)
+
+    def build(self, engine, catalog, profile, day=None):
+        t0 = time.time()
+        counts = {}
+        total, ru = 0, 0
+        names = {}
+        dur_on = bool(engine.settings("duration_filter", True))
+        seen = set()
+        for tr in list(catalog.items.values()):
+            if tr.tk in seen or not tr.ak:
+                continue
+            seen.add(tr.tk)
+            t = profile.track(tr.tk)
+            if (t and t.get("x")) or profile.is_banned(tr.ak) or (dur_on and tr.d and (tr.d < 60 or tr.d > 900)):
+                continue
+            gks, fams, lang = engine.track_tags(tr)
+            moods = [i for i in range(len(MOODS)) if engine.mood_level(tr, i) > 0]
+            total += 1
+            ru += lang == "ru"
+            names.setdefault(tr.ak, tr.a)
+            gl = [("g", g) for g in gks] + [("f", f) for f in fams if FAMILY_GENRE.get(f) not in gks]
+            keys = ["l:" + lang, "a:" + tr.ak]
+            for kind, g in gl:
+                keys.append("%s:%s" % (kind, g))
+                if not (kind == "g" and VIBE_GENRES[g][4]):
+                    keys.append("%s:%s|l:%s" % (kind, g, lang))
+            for m in moods:
+                keys.append("m:%d" % m)
+                keys.append("m:%d|l:%s" % (m, lang))
+                for kind, g in gl:
+                    keys.append("m:%d|%s:%s" % (m, kind, g))
+                    if not (kind == "g" and VIBE_GENRES[g][4]):
+                        keys.append("m:%d|%s:%s|l:%s" % (m, kind, g, lang))
+            for k in keys:
+                row = counts.get(k)
+                if row is None:
+                    row = counts[k] = [0, set()]
+                row[0] += 1
+                if len(row[1]) < VIBE_MIN_ARTISTS:
+                    row[1].add(tr.ak)
+        good = {}
+        for k, (n, arts) in counts.items():
+            if k.startswith("a:"):
+                if n >= VIBE_ARTIST_TRACKS:
+                    good[k] = n
+            elif n >= VIBE_MIN_TRACKS and len(arts) >= VIBE_MIN_ARTISTS:
+                good[k] = n
+        for lang in ("ru", "en"):
+            k = "l:" + lang
+            share = (ru if lang == "ru" else total - ru) / float(total or 1)
+            if k in good and not (0.1 <= share <= 0.9):
+                del good[k]
+
+        def parents(k):
+            parts = k.split("|")
+            return ["|".join(parts[:i] + parts[i + 1:]) for i in range(len(parts))] if len(parts) > 1 else []
+        for k in sorted(good, key=lambda x: -x.count("|")):
+            if k.startswith("a:"):
+                continue
+            for pk in parents(k):
+                pn = counts.get(pk, [0])[0]
+                if pn and good.get(k, 0) >= VIBE_SAME * pn:
+                    good.pop(k, None)       # nearly all of the wider vibe: nothing new
+                    break
+        for k in list(good):                # a family that is almost one genre: keep the genre
+            if k.startswith("f:") and "|" not in k:
+                fam = k[2:]
+                if any(kk.startswith("g:") and "|" not in kk and VIBE_GENRES[kk[2:]][3] == fam and good[kk] >= VIBE_SAME * good[k]
+                       for kk in good):
+                    good.pop(k, None)
+        singles = sorted((k for k in good if "|" not in k and not k.startswith("a:")), key=lambda k: -good[k])[:VIBE_MAX_SINGLE]
+        combos = sorted((k for k in good if "|" in k), key=lambda k: -(good[k] ** 0.5) * (1.0 + 0.25 * k.count("|")))
+        chosen = singles + combos[:max(0, VIBE_MAX - len(singles))]
+        artists = sorted((k for k in good if k.startswith("a:")), key=lambda k: -good[k])[:VIBE_MAX_ARTISTS]
+        rng = random.Random(day or time.strftime("%Y-%m-%d"))
+        rng.shuffle(chosen)
+        rng.shuffle(artists)
+        out = []
+        for k in chosen:
+            out.append(k)
+            if artists and len(out) % 4 == 3:
+                out.append(artists.pop())
+        out += artists
+        # the same picture or colour twice in a row looks like a copy: move it further
+        items = []
+        for k in out:
+            v = vibe_parse(k)
+            it = {"id": vibe_id(v), "n": good[k]}
+            if v.get("a"):
+                it["name"] = names.get(v["a"], v["a"])
+            items.append(it)
+        for i in range(1, len(items)):
+            a, b = vibe_parse(items[i - 1]["id"]), vibe_parse(items[i]["id"])
+            if (vibe_glyph(a) == vibe_glyph(b) and not b.get("a")) or (a.get("m") is not None and a.get("m") == b.get("m")):
+                for j in range(i + 1, len(items)):
+                    c = vibe_parse(items[j]["id"])
+                    if vibe_glyph(c) != vibe_glyph(a) and (c.get("m") is None or c.get("m") != a.get("m")):
+                        items[i], items[j] = items[j], items[i]
+                        break
+        with self.lock:
+            self.jf.data["items"] = items
+            self.jf.data["ts"] = int(time.time())
+            self.jf.data["tracks"] = total
+            self.jf.touch()
+            self.version += 1
+        wlog("вайбы: %d из %d треков за %d мс" % (len(items), total, int((time.time() - t0) * 1000)))
+        return items
 class WaveEngine:
     def __init__(self, catalog, profile, sim, settings, genres=None, moods=None):
         self.catalog = catalog
@@ -348,6 +485,8 @@ class WaveEngine:
             return None
         return value - 1 if 1 <= value <= len(MOODS) else None
     def mood_level(self, tr, mood):
+        if mood >= len(MOODS):
+            return 0.0
         level = self.moods.level(tr.tk, tr.ak, mood)
         if level is not None:
             return level
@@ -610,8 +749,39 @@ class WaveEngine:
             self.skip_streak = 0
             self.drift_left = self.rng.randint(*DRIFT_EVERY)
             self._refresh_sv()
+    def vibe(self):
+        """The chosen vibe's conditions besides the mood (genre, family, language, artist); {} for «Моя волна»."""
+        try:
+            return vibe_parse(str(self.settings("vibe", "") or ""))
+        except Exception:
+            return {}
+    def track_tags(self, tr):
+        """(genre keys, families, language) of a track for the vibes: its own genre labels, else its artist's."""
+        labels = self.genres.labels(tr.tk)[:2] or self.genres.artist_labels(tr.ak)[:2]
+        gks, fams = [], []
+        for lb in labels:
+            gk = genre_key(lb)
+            if gk and gk not in gks:
+                gks.append(gk)
+            fam = genre_family(lb) or (VIBE_GENRES[gk][3] if gk else None)
+            if fam and fam not in fams:
+                fams.append(fam)
+        if tr.cyr or any(VIBE_GENRES[g][4] == "ru" for g in gks):
+            lang = "ru"
+        else:
+            lang = "en"
+        return gks, fams, lang
+    def vibe_match(self, tr, v):
+        if not v or not (v.get("g") or v.get("f") or v.get("l")):
+            return True
+        gks, fams, lang = self.track_tags(tr)
+        if v.get("g") and v["g"] not in gks:
+            return False
+        if v.get("f") and v["f"] not in fams:
+            return False
+        return not v.get("l") or v["l"] == lang
     def filter_ctx(self):
-        return {"dur": bool(self.settings("duration_filter", True)), "mood": self.mood()}
+        return {"dur": bool(self.settings("duration_filter", True)), "mood": self.mood(), "vibe": self.vibe()}
     def eligible(self, tr, allow_played, ctx=None, allow_session=False):
         ctx = ctx or self.filter_ctx()
         if tr.tk in self.session_played and not allow_session:
@@ -626,6 +796,8 @@ class WaveEngine:
         if not allow_played and t and t.get("p", 0) > 0:
             return False
         if ctx["mood"] is not None and self.mood_level(tr, ctx["mood"]) <= 0:
+            return False
+        if ctx.get("vibe") and not self.vibe_match(tr, ctx["vibe"]):
             return False
         return True
     def similarity_map(self):
@@ -886,6 +1058,14 @@ class Play:
 
 
 __all__ = [
+    'VIBE_MIN_TRACKS',
+    'VIBE_MIN_ARTISTS',
+    'VIBE_ARTIST_TRACKS',
+    'VIBE_MAX_SINGLE',
+    'VIBE_MAX',
+    'VIBE_MAX_ARTISTS',
+    'VIBE_SAME',
+    'VibeBook',
     'Similarity',
     'TrackGenres',
     'MoodBook',
