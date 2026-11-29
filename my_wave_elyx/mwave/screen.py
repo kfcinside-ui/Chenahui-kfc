@@ -117,6 +117,23 @@ class WaveScreen:
         self.prev_tab = None
         self._keep = []
         self._touch = None
+        self.sec = {}
+        self._pulse_lists = {"head": [], "vibes": [], "streak": []}
+        self._target = None
+        self._head_sig = None
+        self._vib_sig = None
+        self._vib_done = False
+        self._vib_building = False
+        self._vib_want = None
+        self._vib_gen = 0
+        self._vib_cells = []
+        self._vib_items = []
+        self._vib_sel = None
+        self._vib_floats = []
+        self._vib_keep = []
+        self._vib_click = None
+        self._cf_cache = {}
+        self._dome_cs = {}
         self._swiped = False
         self._sw = None
         self._streak_frac = None
@@ -535,8 +552,9 @@ class WaveScreen:
         except Exception:
             return False
     def drop(self):
-        """Forgets a screen that is broken or left behind: no animations, no view, not open."""
+        """Forgets a screen that is broken or left behind: no animations, no view, not open, not reusable."""
         self.open = False
+        self._vib_gen += 1
         for fn in (self._stop_tick, self._stop_background, self._stop_pulses):
             try:
                 fn()
@@ -547,6 +565,7 @@ class WaveScreen:
                 self.root.getParent().removeView(self.root)
         except Exception:
             pass
+        self.root = None
     def _bottom_pad(self):
         """Room under the content for the app's bottom tabs: from the top of the tab bar to the bottom of the screen."""
         try:
@@ -559,49 +578,80 @@ class WaveScreen:
         except Exception:
             pass
         return self.dp(96)
+    def can_reuse(self, host, bar, tab):
+        """The screen built before can be put back as it is: same window, same tab bar, same tab."""
+        try:
+            return (self.root is not None and not self.open and self.host.equals(host) and self.bar.equals(bar)
+                    and self.tab.equals(tab) and self.tab.getParent() is not None)
+        except Exception:
+            return False
     def show(self, follow=False):
-        """follow=True: opened by a swipe between the bottom pages; the caller moves it with the finger."""
+        """follow=True: opened by a swipe between the bottom pages; the caller moves it with the finger. The views
+        are built once; reopening only puts them back and updates what changed."""
         from android.widget import FrameLayout, ScrollView, LinearLayout
+        from android.view import View, ViewGroup
         from org.telegram.messenger import AndroidUtilities
-        self.color = _mood_color(self.p.engine)
-        root = FrameLayout(self.ctx)
-        root.setBackgroundColor(jint(_sgn(SCREEN_BG)))
-        root.setClickable(True)
-        self._build_background(root)
-        scroll = ScrollView(self.ctx)
-        scroll.setVerticalScrollBarEnabled(False)
-        scroll.setOverScrollMode(2)
-        scroll.setFillViewport(True)       # short content is stretched, so the streak plate sits at the very bottom
-        content = LinearLayout(self.ctx)
-        content.setOrientation(1)
-        content.setClipToPadding(False)     # the carousel runs out to the screen's edges, not to the padding
-        content.setClipChildren(False)
-        content.setPadding(self.dp(20), int(AndroidUtilities.statusBarHeight) + self.dp(8), self.dp(20), self._bottom_pad())
-        scroll.addView(content, self._lp(-1, -2))
-        root.addView(scroll, self._lp(-1, -1))
-        self._make_touch()
-        scroll.setOnTouchListener(self._touch)
-        self.root, self.content = root, content
+        reuse = self.root is not None
+        if not reuse:
+            self.color = _mood_color(self.p.engine)
+            root = FrameLayout(self.ctx)
+            root.setBackgroundColor(jint(_sgn(SCREEN_BG)))
+            root.setClickable(True)
+            self._build_background(root)
+            scroll = ScrollView(self.ctx)
+            scroll.setVerticalScrollBarEnabled(False)
+            scroll.setOverScrollMode(2)
+            scroll.setFillViewport(True)       # short content is stretched, so the streak plate sits at the very bottom
+            content = LinearLayout(self.ctx)
+            content.setOrientation(1)
+            content.setClipToPadding(False)     # the carousel runs out to the screen's edges, not to the padding
+            content.setClipChildren(False)
+            content.setPadding(self.dp(20), int(AndroidUtilities.statusBarHeight) + self.dp(8), self.dp(20), self._bottom_pad())
+            for name in ("head", "vibes"):
+                box = LinearLayout(self.ctx)
+                box.setOrientation(1)
+                box.setClipChildren(False)
+                box.setClipToPadding(False)
+                content.addView(box, self._llp(-1, -2))
+                self.sec[name] = box
+            content.addView(View(self.ctx), self._llp(-1, 0, 1.0))     # pushes the streak plate to the bottom
+            box = LinearLayout(self.ctx)
+            box.setOrientation(1)
+            content.addView(box, self._llp(-1, -2))
+            self.sec["streak"] = box
+            scroll.addView(content, self._lp(-1, -2))
+            root.addView(scroll, self._lp(-1, -1))
+            self._make_touch()
+            scroll.setOnTouchListener(self._touch)
+            self.root, self.content = root, content
+        root = self.root
+        try:
+            root.animate().cancel()          # a closing animation that has not finished yet
+            par = root.getParent()
+            if par is not None:
+                par.removeView(root)
+        except Exception:
+            pass
+        root.setTranslationX(jfloat(0.0))
         wrapper = self.bar.getParent()
         index = int(self.host.indexOfChild(wrapper)) if wrapper is not None else -1
-        from android.view import ViewGroup
         lp = ViewGroup.LayoutParams(-1, -1)
         if index >= 0:
             self.host.addView(root, index, lp)
         else:
             self.host.addView(root, lp)
         self.open = True
-        try:
-            self.p._vibes_kick()
-        except Exception:
-            wlog_exc("vibes kick")
-        self.refresh(force=True)
+        ui(self.p._vibes_kick, 1500)           # not while the screen is being built
+        self.refresh(force=True, reopen=reuse)
         self._start_background()
         if not follow:
             self._select_tab(True)
             root.setAlpha(jfloat(0.0))
             root.setTranslationY(jfloat(float(self.dp(24))))
             root.animate().alpha(jfloat(1.0)).translationY(jfloat(0.0)).setDuration(jlong(260)).start()
+        else:
+            root.setAlpha(jfloat(1.0))
+            root.setTranslationY(jfloat(0.0))
         self._start_tick()
     def close(self, direction=0, instant=False):
         if not self.open:
@@ -612,6 +662,8 @@ class WaveScreen:
             self._select_tab(False)
         root = self.root
         def gone():
+            if self.open:                    # opened again before the closing animation ended
+                return
             self._stop_background()
             self._stop_pulses()
             try:
@@ -687,38 +739,62 @@ class WaveScreen:
         return (bool(p.active), bool(p.wave_q.busy("start")), (meta or {}).get("a"), (meta or {}).get("t"), liked,
                 eng.mood(), eng.character(), bool(eng.warm()), n, len(p.catalog.channels),
                 str(p.get_setting("vibe", "") or ""), vibes.version if vibes is not None else 0)
-    def _stop_pulses(self):
-        pulses, self.pulses = self.pulses, []
-        for an in pulses:
-            try:
-                an.cancel()
-            except Exception:
-                pass
-    def refresh(self, force=False):
+    def _stop_pulses(self, name=None):
+        """Stops the looping animations of one section, or of all of them."""
+        for key in ([name] if name else list(self._pulse_lists)):
+            for an in self._pulse_lists.get(key, []):
+                try:
+                    an.cancel()
+                except Exception:
+                    pass
+            self._pulse_lists[key] = []
+        if name is None:
+            self._vib_floats = []
+        self.pulses = self._pulse_lists["head"]
+    def _section(self, name):
+        """Clears one section and makes it the place new views go."""
+        self._stop_pulses(name)
+        self.pulses = self._pulse_lists[name]
+        box = self.sec[name]
+        box.removeAllViews()
+        self._target = box
+    def refresh(self, force=False, reopen=False):
+        """Rebuilds only what changed: the header (track, buttons, hint), the carousel (only when the vibe list
+        changes; a new choice just moves the highlight) and the streak plate (when the count changes)."""
         if not self.open:
             return
         self._sync_play_icon()
         sig = self._signature()
         if sig == self.sig and not force:
             return
-        self._stop_pulses()
-        self.play_icon = None
         old = self.sig
         self.sig = sig
         self._recolor(_mood_color(self.p.engine))
-        self.content.removeAllViews()
-        self._keep = []
-        self._top()
-        if sig[0] and sig[2]:
-            self._now_playing()
+        head = (sig[0], sig[1], sig[2], sig[3], sig[4], sig[5], sig[9], sig[10])
+        if force or head != self._head_sig:
+            self._head_sig = head
+            self._section("head")
+            self.play_icon = None
+            self._top()
+            if sig[0] and sig[2]:
+                self._now_playing()
+            else:
+                self._start_block()
+            self._hint(sig)
+        vib = (sig[11], sig[9])
+        if vib != self._vib_sig or not (self._vib_done or self._vib_building):
+            self._vib_sig = vib
+            self._section("vibes")
+            self._vibes()
         else:
-            self._start_block()
-        self._hint(sig)
-        self._vibes()
-        from android.view import View
-        self.content.addView(View(self.ctx), self._llp(-1, 0, 1.0))     # pushes the streak plate to the bottom
-        if sig[8] >= 0:
-            self._streak(old[8] if old is not None else None)
+            self._vibes_select(sig[10], restart=reopen)
+        prev = old[8] if old is not None else None
+        if reopen or old is None or sig[8] != prev or sig[5] != old[5] or not self.sec["streak"].getChildCount():
+            self._section("streak")
+            if sig[8] >= 0:
+                self._streak(None if reopen else prev)
+        self._target = self.sec["head"]
+        self.pulses = self._pulse_lists["head"]
     def _sync_play_icon(self):
         iv = self.play_icon
         if iv is None:
@@ -736,7 +812,7 @@ class WaveScreen:
         lp = self._llp(w, h, margins=(0, self.dp(top), 0, self.dp(bottom)))
         if gravity is not None:
             lp.gravity = int(gravity)
-        self.content.addView(view, lp)
+        (self._target if self._target is not None else self.content).addView(view, lp)
     def _title_color(self):
         try:
             if self.p.engine.mood() is None:
@@ -1185,7 +1261,7 @@ class WaveScreen:
                     an.start()
                     self.pulses.append(an)
         hs.addView(row)
-        self.content.addView(hs, self._llp(-1, -2, margins=(-self.dp(20), 0, -self.dp(20), 0)))
+        self._target.addView(hs, self._llp(-1, -2, margins=(-self.dp(20), 0, -self.dp(20), 0)))
         def to_selected():
             try:
                 x = max(0, cell_w * cur + self.dp(14) - (int(hs.getWidth()) - cell_w) // 2)
@@ -1193,12 +1269,65 @@ class WaveScreen:
             except Exception:
                 pass
         ui(to_selected, 60)
+    def _cf(self, color):
+        """One multiply colour filter per colour, shared by every view that needs it."""
+        f = self._cf_cache.get(int(color))
+        if f is None:
+            from android.graphics import PorterDuff, PorterDuffColorFilter
+            f = self._cf_cache[int(color)] = PorterDuffColorFilter(jint(int(color)), PorterDuff.Mode.MULTIPLY)
+        return f
+    def _dome_drawable(self, tint, body, sheen):
+        """The tinted dome + sheen as one drawable; built once per colour, then copied from its constant state."""
+        cs = self._dome_cs.get(int(tint))
+        if cs is None:
+            from android.graphics.drawable import BitmapDrawable, LayerDrawable, Drawable
+            res = self.ctx.getResources()
+            b = BitmapDrawable(res, body)
+            b.setColorFilter(self._cf(_mix(tint, _sgn(0xFFFFFFFF), 0.12)))
+            ld = LayerDrawable(jarray(Drawable)([b, BitmapDrawable(res, sheen)]))
+            cs = self._dome_cs[int(tint)] = ld.getConstantState()
+        d = cs.newDrawable()
+        try:
+            d.getDrawable(0).setColorFilter(self._cf(_mix(tint, _sgn(0xFFFFFFFF), 0.12)))
+        except Exception:
+            pass
+        return d
+    def _vib_listener(self):
+        """One click listener for every vibe cell: the cell's tag says which vibe it is."""
+        if self._vib_click is None:
+            from android_utils import OnClickListener
+
+            def handler(v):
+                if self._swiped:
+                    return
+                try:
+                    idx = int(v.getTag())
+                    it = self._vib_items[idx]
+                except Exception:
+                    return
+                try:
+                    v.setAlpha(jfloat(0.6))
+                    v.animate().alpha(jfloat(1.0)).setDuration(jlong(220)).start()
+                except Exception:
+                    pass
+                if it.get("customize"):
+                    self.open_customize()
+                    return
+                try:
+                    self.p._set_vibe(it["id"], it.get("name"))
+                except Exception:
+                    wlog_exc("vibe pick")
+                ui(self.refresh, 150)
+            self._vib_click = OnClickListener(handler)
+        return self._vib_click
     def _vibes(self):
-        """The vibes as an endless carousel like Yandex Music's: «Моя волна» first, then what the channels can
-        offer (VibeBook). Three or more copies of the row; when scrolling stops in an outer copy the position jumps,
-        without animation, to the same spot of the middle one, so there is no end either way."""
+        """The vibes as an endless carousel like Yandex Music's: «Настроить волну» first, then what the channels
+        can offer (VibeBook). The row is the list with a run of cells before and after it (enough for a fling);
+        when scrolling stops outside the list the position jumps, without animation, to the same spot inside it,
+        so there is no end either way. The cells are built a few per frame, so opening the screen does not wait."""
         body, sheen = wave_asset("vdome_body.png"), wave_asset("vdome_sheen.png")
         if body is None or sheen is None:
+            self._vib_done = True
             return self._moods_orbs()
         import math as _m
         from android.widget import LinearLayout, HorizontalScrollView
@@ -1210,30 +1339,33 @@ class WaveScreen:
         items = [{"id": "", "customize": True}] + (vb.items() if vb is not None else [])
         cur = str(p.get_setting("vibe", "") or "")
         sel = next((i for i, it in enumerate(items) if it["id"] == cur and not it.get("customize")), 0)
+        self._vib_items, self._vib_sel, self._vib_cells, self._vib_floats, self._vib_keep = items, sel, [], [], []
+        self._vib_done = False
+        self._vib_building = True
+        self._vib_want = None
+        self._vib_gen += 1
+        gen = self._vib_gen
         cell_w, cell_h = self.dp(122), self.dp(232)
-        copy_w = cell_w * len(items)
+        n = len(items)
+        copy_w = cell_w * n
         screen_w = int(AndroidUtilities.displaySize.x) or self.dp(400)
-        copies = max(3, 2 * int(_m.ceil(screen_w / float(max(1, copy_w)))) + 1)
-        if copies % 2 == 0:
-            copies += 1
-        mid = copies // 2
+        pad = int(_m.ceil(screen_w / float(cell_w))) + 10       # cells on each side of the list
+        total = n + 2 * pad
         hs = HorizontalScrollView(self.ctx)
         hs.setHorizontalScrollBarEnabled(False)
         hs.setOverScrollMode(2)
         hs.setClipChildren(False)
+        hs.setAlpha(jfloat(0.0))
         row = LinearLayout(self.ctx)
         row.setOrientation(0)
         row.setClipChildren(False)
-        for _ in range(copies):
-            for i, it in enumerate(items):
-                row.addView(self._vibe_cell(it, i == sel, body, sheen, cell_w), self._llp(cell_w, cell_h))
         hs.addView(row)
-        self.content.addView(hs, self._llp(-1, -2, margins=(-self.dp(20), self.dp(6), -self.dp(20), 0)))
-        base = copy_w * mid
+        self._target.addView(hs, self._llp(-1, self.dp(232) + self.dp(50), margins=(-self.dp(20), self.dp(6), -self.dp(20), 0)))
+        base = pad * cell_w
+        lo = base - screen_w // 2
         handler = Handler(Looper.getMainLooper())
-
         arc = float(self.dp(44))
-        n_cells = copies * len(items)
+        built = {"n": 0}
 
         def bend():
             """The vibes ride an arc: highest in the middle, lower and slightly turned towards the edges."""
@@ -1241,7 +1373,7 @@ class WaveScreen:
                 x, w = int(hs.getScrollX()), int(hs.getWidth()) or screen_w
                 half = w / 2.0
                 first = max(0, x // cell_w - 1)
-                last = min(n_cells - 1, (x + w) // cell_w + 1)
+                last = min(built["n"] - 1, (x + w) // cell_w + 1)
                 for i in range(first, last + 1):
                     c = row.getChildAt(i)
                     if c is None:
@@ -1255,12 +1387,12 @@ class WaveScreen:
         def wrap():
             try:
                 x = int(hs.getScrollX())
-                lo = base - copy_w // 2
-                if x < lo or x > lo + copy_w:
+                if x < lo or x >= lo + copy_w:
                     hs.scrollTo(int((x - lo) % copy_w + lo), 0)
             except Exception:
                 pass
         runner = JRunnable(wrap)
+        self._vib_keep.append(runner)
         try:
             from java import jclass, dynamic_proxy
 
@@ -1269,25 +1401,88 @@ class WaveScreen:
                     bend()
                     handler.removeCallbacks(runner)
                     handler.postDelayed(runner, jlong(180))
-            self._keep.append(_Scroll())
-            hs.setOnScrollChangeListener(self._keep[-1])
+            self._vib_keep.append(_Scroll())
+            hs.setOnScrollChangeListener(self._vib_keep[-1])
         except Exception:
             wlog_exc("vibes loop")
-        self._keep.append(runner)
+        listener = self._vib_listener()
 
-        def to_selected():
+        def finish(tries=0):
+            if gen != self._vib_gen:
+                return
+            if (int(hs.getWidth()) <= 0 or int(row.getWidth()) <= 0) and tries < 20:
+                ui(lambda: finish(tries + 1), 16)          # not laid out yet: scrolling would stop at 0
+                return
+            self._vib_done, self._vib_building = True, False
+            if self._vib_want is not None:                 # chosen while the row was being built
+                want, self._vib_want = self._vib_want, None
+                self._vibes_select(want)
             try:
-                hs.scrollTo(int(base + sel * cell_w - (int(hs.getWidth()) - cell_w) // 2), 0)
+                hs.scrollTo(int(base + self._vib_sel * cell_w - (int(hs.getWidth() or screen_w) - cell_w) // 2), 0)
                 bend()
+                hs.animate().alpha(jfloat(1.0)).setDuration(jlong(200)).start()
             except Exception:
                 pass
-        ui(to_selected, 40)
-    def _vibe_cell(self, it, sel, body, sheen, cell_w):
-        """One vibe: the dome (tinted body + white sheen), the glyph tinted to match (or the artist's photo), the name."""
-        from android.widget import FrameLayout, ImageView
-        from android.graphics import PorterDuff, PorterDuffColorFilter
+
+        def step():
+            if gen != self._vib_gen or not self.open:
+                if gen == self._vib_gen:
+                    self._vib_building = False         # closed half-way: built again on the next opening
+                return
+            start = built["n"]
+            end = min(total, start + 12)
+            for k in range(start, end):
+                idx = (k - pad) % n
+                cell, icon = self._vibe_cell(items[idx], idx == sel, body, sheen, cell_w, idx, listener)
+                row.addView(cell, self._llp(cell_w, cell_h))
+                self._vib_cells.append((idx, cell, icon))
+            built["n"] = end
+            if end < total:
+                ui(step, 16)
+                return
+            finish()
+        step()
+    def _float(self, icon):
         from android.animation import ObjectAnimator, ValueAnimator
         from android.view.animation import AccelerateDecelerateInterpolator
+        an = ObjectAnimator.ofFloat(icon, "translationY", jarray(jfloat)([0.0, -float(self.dp(5))]))
+        an.setDuration(jlong(1600))
+        an.setRepeatCount(ValueAnimator.INFINITE)
+        an.setRepeatMode(ValueAnimator.REVERSE)
+        an.setInterpolator(AccelerateDecelerateInterpolator())
+        an.start()
+        self._vib_floats.append(an)
+        self._pulse_lists["vibes"].append(an)
+    def _vibes_select(self, vid, restart=False):
+        """A new choice moves the highlight; nothing is rebuilt."""
+        if not self._vib_done:
+            self._vib_want = vid
+            return
+        sel = next((i for i, it in enumerate(self._vib_items) if it["id"] == vid and not it.get("customize")), 0)
+        if sel == self._vib_sel and not restart:
+            return
+        for an in self._vib_floats:
+            try:
+                an.cancel()
+            except Exception:
+                pass
+        self._vib_floats = []
+        self._vib_sel = sel
+        for idx, cell, icon in self._vib_cells:
+            sc = 1.06 if idx == sel else 1.0
+            try:
+                cell.setScaleX(jfloat(sc))
+                cell.setScaleY(jfloat(sc))
+                if icon is not None:
+                    icon.setTranslationY(jfloat(0.0))
+                    if idx == sel:
+                        self._float(icon)
+            except Exception:
+                pass
+    def _vibe_cell(self, it, sel, body, sheen, cell_w, idx, listener):
+        """One vibe: the dome (tinted body + white sheen in one drawable), the glyph tinted to match (or the
+        artist's photo), the name. Returns (cell, the view that floats when chosen)."""
+        from android.widget import FrameLayout, ImageView
         p = self.p
         v = vibe_parse(it["id"])
         plain = not it["id"]
@@ -1299,13 +1494,10 @@ class WaveScreen:
         cell = FrameLayout(self.ctx)
         cell.setClipChildren(False)
         if not plain:
-            for bmp, tinted in ((body, True), (sheen, False)):
-                iv = ImageView(self.ctx)
-                iv.setScaleType(ImageView.ScaleType.FIT_XY)
-                iv.setImageBitmap(bmp)
-                if tinted:
-                    iv.setColorFilter(PorterDuffColorFilter(jint(_mix(tint, white, 0.12)), PorterDuff.Mode.MULTIPLY))
-                cell.addView(iv, self._lp(dome_w, dome_h, 51, (cell_w // 2 - int(dome_w * 0.56), dome_top, 0, 0)))
+            dome = ImageView(self.ctx)
+            dome.setScaleType(ImageView.ScaleType.FIT_XY)
+            dome.setImageDrawable(self._dome_drawable(tint, body, sheen))
+            cell.addView(dome, self._lp(dome_w, dome_h, 51, (cell_w // 2 - int(dome_w * 0.56), dome_top, 0, 0)))
         icon = None
         if v.get("a"):
             name = it.get("name") or v["a"]
@@ -1334,30 +1526,22 @@ class WaveScreen:
                 icon.setScaleType(ImageView.ScaleType.FIT_XY)
                 icon.setImageBitmap(g)
                 if not plain:
-                    icon.setColorFilter(PorterDuffColorFilter(jint(_mix(tint, white, 0.45)), PorterDuff.Mode.MULTIPLY))
+                    icon.setColorFilter(self._cf(_mix(tint, white, 0.45)))
                 size = self.dp(71 if not plain else 52)
                 top = peak - int(size * 0.66) if not plain else self.dp(16)
                 cell.addView(icon, self._lp(size, size, 49, (0, top, 0, 0)))
             label_y = peak + self.dp(30) if not plain else self.dp(74)
         cell.addView(self._text(name, 16, white, "medium", center=True, lines=2), self._lp(-1, -2, 49, (self.dp(6), label_y, self.dp(6), 0)))
         if sel:
-            cell.setPivotX(jfloat(cell_w / 2.0))
-            cell.setPivotY(jfloat(float(dome_top)))
             cell.setScaleX(jfloat(1.06))
             cell.setScaleY(jfloat(1.06))
             if icon is not None:
-                an = ObjectAnimator.ofFloat(icon, "translationY", jarray(jfloat)([0.0, -float(self.dp(5))]))
-                an.setDuration(jlong(1600))
-                an.setRepeatCount(ValueAnimator.INFINITE)
-                an.setRepeatMode(ValueAnimator.REVERSE)
-                an.setInterpolator(AccelerateDecelerateInterpolator())
-                an.start()
-                self.pulses.append(an)
-        if it.get("customize"):
-            self._click(cell, self.open_customize, refresh=False, swipe=False)
-        else:
-            self._click(cell, lambda: p._set_vibe(it["id"], it.get("name")), swipe=False)
-        return cell
+                self._float(icon)
+        cell.setPivotX(jfloat(cell_w / 2.0))
+        cell.setPivotY(jfloat(float(dome_top)))
+        cell.setTag(idx)
+        cell.setOnClickListener(listener)
+        return cell, icon
     # ---- «Настроить волну»: activity, mood and language, only what the channels can offer
     ACTIVITIES = ("workout", "focus", "road", "party", "sleep")
 

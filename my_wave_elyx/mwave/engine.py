@@ -443,12 +443,14 @@ class VibeBook:
                         items[i], items[j] = items[j], items[i]
                         break
         with self.lock:
+            same = items == self.jf.data.get("items") and avail == self.jf.data.get("avail")
             self.jf.data["items"] = items
             self.jf.data["avail"] = avail
             self.jf.data["ts"] = int(time.time())
             self.jf.data["tracks"] = total
             self.jf.touch()
-            self.version += 1
+            if not same:                 # the screen rebuilds the carousel only when the list really changed
+                self.version += 1
         wlog("вайбы: %d из %d треков за %d мс" % (len(items), total, int((time.time() - t0) * 1000)))
         return items
 class WaveEngine:

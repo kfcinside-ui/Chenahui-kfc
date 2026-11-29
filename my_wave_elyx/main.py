@@ -6,6 +6,7 @@ import os
 import queue
 import random
 import re
+import sys
 import threading
 import time
 import traceback
@@ -55,6 +56,13 @@ __id__ = "my_wave"  # Player Skins finds this module by it (sys.modules scan)
 class MyWavePlugin(BasePlugin):
     def on_plugin_load(self):
         self._shutdown_threads()
+        try:
+            # Python threads share one lock; with the default 5 ms a busy background thread makes every call the
+            # UI thread makes into Android wait up to 5 ms, which adds up to visible freezes.
+            if sys.getswitchinterval() > 0.002:
+                sys.setswitchinterval(0.002)
+        except Exception:
+            pass
         _DEBUG["on"] = bool(self.get_setting("debug", False))
         _DEBUG["logger"] = getattr(self, "logger", None)
         self.data_dir = os.path.join(get_plugins_dir(), "my_wave_data")
@@ -327,12 +335,24 @@ class MyWavePlugin(BasePlugin):
                 wlog_exc("poll")
             if n % 20 == 0:
                 self._flush()
+            if n == 25 and not self.active:
+                self.wave_q.submit("warm", self._warm_engine)
             if n == 15 or n % 120 == 0:
                 self._genre_kick()
                 self._index_kick()
                 self._mood_refresh()
             if n % 300 == 0 and self.profile.jf.data.get("sq"):
                 self.net_q.submit("scrobble", self._scrobble_flush_bg)
+    def _warm_engine(self):
+        """Builds the track features and the ranking once in the background, before the wave is started."""
+        if self.active or not self.catalog.items:
+            return
+        t0 = time.time()
+        try:
+            self.engine.recompute()
+            wlog("прогрев волны: %d мс" % int((time.time() - t0) * 1000), debug=True)
+        except Exception:
+            wlog_exc("warm")
     def _install_hooks(self):
         st = self.hook_status
         mc_cls = java_class(MC_CLASS)
@@ -875,7 +895,7 @@ class MyWavePlugin(BasePlugin):
             self.engine.on_track_started(it.tk, it.ak)
             self.tracks_in_session += 1
             self._sync_playlist()
-            self.wave_q.submit("refill", self._refill_bg)
+            ui(lambda: self.wave_q.submit("refill", self._refill_bg), 2500)
             if self.tracks_in_session % 8 == 0:
                 self.net_q.submit("enrich", self._enrich_bg)
             if self.get_setting("track_bulletin", self._bulletin_default()):
@@ -1135,7 +1155,7 @@ class MyWavePlugin(BasePlugin):
         return next((it.get("name") for it in self.vibes.items() if it["id"] == vibe_id(v)), None)
     def _start_bg(self, seed_ak, seed_tk=None):
         self.wave_acc = UserConfig.selectedAccount
-        self._refresh_stale_channels()
+        ui(self._refresh_stale_channels, 12000)      # re-indexing would slow the start down
         if not self.catalog.items:
             indexing = bool(self.index_state) or self.index_q.busy("refresh")
             toast_err(tl("Каналы ещё индексируются — попробуйте через минуту") if indexing else tl("В каналах-источниках не нашлось музыки"))
@@ -1146,7 +1166,7 @@ class MyWavePlugin(BasePlugin):
         if (mood is not None or self.engine.vibe()) and cnt == 0:
             toast_err(self._no_mood_text(mood))
             return
-        self._prefetch()
+        self._prefetch(limit=12)                     # the rest is fetched by the first refill
         pks = self.engine.pick_many(TENTATIVE, self._ready, ready_only=True)
         items = [it for it in (self._make_item(pk) for pk in pks) if it is not None]
         if not items:
@@ -1195,8 +1215,10 @@ class MyWavePlugin(BasePlugin):
     def _refill_bg(self):
         if not self.active:
             return
-        self.engine.recompute()
-        self._prefetch()
+        urgent = self.play_when_ready          # a track is awaited: fetch a few now, the rest with the next refill
+        if not (urgent and time.time() - getattr(self, "_rc_ts", 0.0) < 5):
+            self.engine.recompute()
+        self._prefetch(limit=12 if urgent else None)
         need = TENTATIVE - len(self.tentative)
         new_items = []
         if need > 0:
@@ -1248,27 +1270,44 @@ class MyWavePlugin(BasePlugin):
                 MediaController.getInstance().cleanupPlayer(True, True)
             except Exception:
                 wlog_exc("cleanup")
-    def _prefetch(self):
-        pks = [pk for pk in self.engine.prefetch_candidates(45, self._used_pks()) if not self.catalog.has_msg(pk)]
+    def _prefetch(self, limit=None):
+        """Loads the messages of the next candidates; each channel is asked at the same time, not one by one."""
+        cands = self.engine.prefetch_candidates(45, self._used_pks())
+        if limit:
+            cands = cands[:limit]
+        pks = [pk for pk in cands if not self.catalog.has_msg(pk)]
         by_cid = {}
         for pk in pks:
             cid, mid = pk.split(":")
             by_cid.setdefault(int(cid), []).append(int(mid))
-        for cid, mids in by_cid.items():
+
+        def one(cid, mids):
             ch = self.catalog.channel(cid)
             if not ch:
-                continue
+                return
             acc = int(ch.get("acc", 0))
             try:
                 chat = self.tg.get_chat(acc, ch)
                 if chat is None:
-                    continue
+                    return
                 if chat == SAVED_PEER or not self._prefetch_direct(cid, acc, chat, mids):
                     self._prefetch_by_search(cid, acc, chat, mids)
             except TgError as e:
                 wlog("prefetch %s: %s" % (ch.get("title"), e.text))
             except Exception:
                 wlog_exc("prefetch")
+        jobs = list(by_cid.items())
+        if len(jobs) <= 1:
+            for cid, mids in jobs:
+                one(cid, mids)
+            return
+        threads = [threading.Thread(target=one, args=job, name="MyWave-prefetch", daemon=True) for job in jobs[:6]]
+        for t in threads:
+            t.start()
+        for cid, mids in jobs[6:]:
+            one(cid, mids)
+        for t in threads:
+            t.join(20.0)
     def _prefetch_direct(self, cid, acc, chat, mids):
         if time.time() < self._getmsg_retry_at:
             return False
@@ -1860,7 +1899,10 @@ class MyWavePlugin(BasePlugin):
             host = wrapper.getParent() if wrapper is not None else None
             if host is None:
                 return
-            scr = WaveScreen(self, host, pair[0], pair[1])
+            if scr is None or not scr.can_reuse(host, pair[0], pair[1]):
+                if scr is not None:
+                    scr.drop()
+                scr = WaveScreen(self, host, pair[0], pair[1])
             try:
                 scr.show(follow=True)
             except Exception as e:
@@ -1902,7 +1944,7 @@ class MyWavePlugin(BasePlugin):
                 scr.close()
                 return
             scr.drop()          # left behind by a re-created window: forget it and open a new one
-        self._screen = None
+            scr = None
         pair = next(((b, t) for b, t in getattr(self, "_tabs", []) if t.getParent() is not None and bool(b.isAttachedToWindow())), None)
         host = None
         if pair is not None:
@@ -1914,9 +1956,14 @@ class MyWavePlugin(BasePlugin):
             return
         t0 = time.time()
         try:
-            self._screen = WaveScreen(self, host, pair[0], pair[1])
-            self._screen.show()
-            self.hook_status["Экран волны"] = "ok, %d ms" % int((time.time() - t0) * 1000)
+            reused = scr is not None and scr.can_reuse(host, pair[0], pair[1])
+            if not reused:
+                if scr is not None:
+                    scr.drop()
+                scr = WaveScreen(self, host, pair[0], pair[1])
+            self._screen = scr
+            scr.show()
+            self.hook_status["Экран волны"] = "ok, %d ms%s" % (int((time.time() - t0) * 1000), tl(" (готовый)") if reused else "")
         except Exception as e:
             wlog_exc("wave screen")
             try:
@@ -1988,6 +2035,7 @@ class MyWavePlugin(BasePlugin):
         ui(later, 800)
     def _mode_bg(self):
         cnt = self._recompute_for_mood()
+        self._rc_ts = time.time()
         mood = self.engine.mood()
         if (mood is not None or self.engine.vibe()) and cnt == 0:
             toast_err(self._no_mood_text(mood))

@@ -42,7 +42,7 @@ from org.telegram.messenger import (
 
 
 
-VERSION = "2.2.1"
+VERSION = "2.2.2"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -696,7 +696,7 @@ def classify_outcome(reason, progress, listened, threshold):
 
 
 # ---------------------------------------------------------------- files shipped in the archive (assets/)
-EN.update({"Ассеты": "Assets", "нет: %s": "no: %s", "Экран волны": "Wave screen",
+EN.update({" (готовый)": " (reused)", "Ассеты": "Assets", "нет: %s": "no: %s", "Экран волны": "Wave screen",
            "Экран волны не открылся: %s": "The wave screen did not open: %s",
            "панель вкладок не на экране — открыта панель": "the tab bar is not on screen, the panel was opened"})
 

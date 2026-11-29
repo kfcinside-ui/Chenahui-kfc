@@ -48,6 +48,7 @@ class JsonFile:
         self.data = default
         self.dirty = False
         self.lock = threading.RLock()
+        self._save_lock = threading.Lock()
     def load(self):
         with self.lock:
             try:
@@ -66,16 +67,25 @@ class JsonFile:
     def touch(self):
         self.dirty = True
     def save(self, force=False):
-        with self.lock:
-            if not self.path or not (self.dirty or force):
-                return
+        """The data is turned into text in one fast step under the lock (the UI thread needs that lock too);
+        writing the file happens outside it."""
+        with self._save_lock:
+            with self.lock:
+                if not self.path or not (self.dirty or force):
+                    return
+                try:
+                    text = json.dumps(self.data, ensure_ascii=False, separators=(",", ":"))
+                except Exception:
+                    wlog_exc("save " + str(self.path))
+                    return
+                self.dirty = False
             try:
                 tmp = self.path + ".tmp"
                 with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(self.data, f, ensure_ascii=False, separators=(",", ":"))
+                    f.write(text)
                 os.replace(tmp, self.path)
-                self.dirty = False
             except Exception:
+                self.dirty = True
                 wlog_exc("save " + str(self.path))
 ARTIST_DELTAS = {
     "complete": 1.0,
