@@ -56,6 +56,8 @@ EN.update({
     "Добавьте канал — волна возьмёт треки оттуда": "Add a channel and the wave will take tracks from it",
     "Серия · %s": "Streak · %s",
     "Выберите вайб ниже": "Pick a vibe below",
+    "Настроить волну": "Customize wave", "по занятию": "by activity", "по настроению": "by mood", "по языку": "by language",
+    "Русский": "Russian", "Зарубежный": "Foreign", "Сбросить": "Reset",
     "Волна сразу начнёт его играть": "The wave will play it right away",
     "Выше уровня нет · рекорд %d": "Top level · record %d",
     "до «{name}» {left} · рекорд {best}": "{left} to «{name}» · record {best}",
@@ -572,6 +574,8 @@ class WaveScreen:
         scroll.setFillViewport(True)       # short content is stretched, so the streak plate sits at the very bottom
         content = LinearLayout(self.ctx)
         content.setOrientation(1)
+        content.setClipToPadding(False)     # the carousel runs out to the screen's edges, not to the padding
+        content.setClipChildren(False)
         content.setPadding(self.dp(20), int(AndroidUtilities.statusBarHeight) + self.dp(8), self.dp(20), self._bottom_pad())
         scroll.addView(content, self._lp(-1, -2))
         root.addView(scroll, self._lp(-1, -1))
@@ -1203,9 +1207,9 @@ class WaveScreen:
         from org.telegram.messenger import AndroidUtilities
         p = self.p
         vb = getattr(p, "vibes", None)
-        items = [{"id": ""}] + (vb.items() if vb is not None else [])
+        items = [{"id": "", "customize": True}] + (vb.items() if vb is not None else [])
         cur = str(p.get_setting("vibe", "") or "")
-        sel = next((i for i, it in enumerate(items) if it["id"] == cur), 0)
+        sel = next((i for i, it in enumerate(items) if it["id"] == cur and not it.get("customize")), 0)
         cell_w, cell_h = self.dp(122), self.dp(232)
         copy_w = cell_w * len(items)
         screen_w = int(AndroidUtilities.displaySize.x) or self.dp(400)
@@ -1228,6 +1232,26 @@ class WaveScreen:
         base = copy_w * mid
         handler = Handler(Looper.getMainLooper())
 
+        arc = float(self.dp(44))
+        n_cells = copies * len(items)
+
+        def bend():
+            """The vibes ride an arc: highest in the middle, lower and slightly turned towards the edges."""
+            try:
+                x, w = int(hs.getScrollX()), int(hs.getWidth()) or screen_w
+                half = w / 2.0
+                first = max(0, x // cell_w - 1)
+                last = min(n_cells - 1, (x + w) // cell_w + 1)
+                for i in range(first, last + 1):
+                    c = row.getChildAt(i)
+                    if c is None:
+                        continue
+                    d = max(-1.4, min(1.4, (i * cell_w + cell_w / 2.0 - x - half) / half))
+                    c.setTranslationY(jfloat(arc * d * d))
+                    c.setRotation(jfloat(5.0 * d))
+            except Exception:
+                pass
+
         def wrap():
             try:
                 x = int(hs.getScrollX())
@@ -1242,6 +1266,7 @@ class WaveScreen:
 
             class _Scroll(dynamic_proxy(jclass("android.view.View$OnScrollChangeListener"))):
                 def onScrollChange(self, v, x, y, ox, oy):
+                    bend()
                     handler.removeCallbacks(runner)
                     handler.postDelayed(runner, jlong(180))
             self._keep.append(_Scroll())
@@ -1253,6 +1278,7 @@ class WaveScreen:
         def to_selected():
             try:
                 hs.scrollTo(int(base + sel * cell_w - (int(hs.getWidth()) - cell_w) // 2), 0)
+                bend()
             except Exception:
                 pass
         ui(to_selected, 40)
@@ -1301,7 +1327,7 @@ class WaveScreen:
             label_y = peak + self.dp(32)
             icon = ph
         else:
-            name = vibe_name(v) if not plain else tl("Моя волна")
+            name = vibe_name(v) if not plain else tl("Настроить волну")
             g = wave_asset("glyph_%s.png" % vibe_glyph(v)) or wave_asset("glyph_any.png")
             if g is not None:
                 icon = ImageView(self.ctx)
@@ -1327,8 +1353,118 @@ class WaveScreen:
                 an.setInterpolator(AccelerateDecelerateInterpolator())
                 an.start()
                 self.pulses.append(an)
-        self._click(cell, lambda: p._set_vibe(it["id"], it.get("name")), swipe=False)
+        if it.get("customize"):
+            self._click(cell, self.open_customize, refresh=False, swipe=False)
+        else:
+            self._click(cell, lambda: p._set_vibe(it["id"], it.get("name")), swipe=False)
         return cell
+    # ---- «Настроить волну»: activity, mood and language, only what the channels can offer
+    ACTIVITIES = ("workout", "focus", "road", "party", "sleep")
+
+    def open_customize(self):
+        try:
+            from org.telegram.ui.ActionBar import BottomSheet
+            from android.widget import LinearLayout, ScrollView
+            frag = get_last_fragment()
+            act = frag.getParentActivity() if frag is not None else None
+            if act is None:
+                return
+            box = LinearLayout(act)
+            box.setOrientation(1)
+            box.setPadding(self.dp(16), self.dp(8), self.dp(16), self.dp(24))
+            self._sheet_box = box
+            self._render_customize()
+            scroll = ScrollView(act)
+            scroll.addView(box)
+            scroll.setBackground(self._round(_sgn(0xFF0B0B0F), self.dp(24)))
+            b = BottomSheet.Builder(act)
+            b.setCustomView(scroll)
+            b.setApplyTopPadding(False)
+            b.setApplyBottomPadding(False)
+            self._sheet = b.show()
+            try:
+                self._sheet.setBackgroundColor(jint(_sgn(0xFF0B0B0F)))
+            except Exception:
+                pass
+        except Exception:
+            wlog_exc("customize sheet")
+    def _render_customize(self):
+        from android.widget import LinearLayout, FrameLayout, HorizontalScrollView
+        from android.view import View
+        from android.graphics.drawable import GradientDrawable
+        box = self._sheet_box
+        box.removeAllViews()
+        p = self.p
+        v = vibe_parse(str(p.get_setting("vibe", "") or ""))
+        avail = p.vibes.avail() if getattr(p, "vibes", None) is not None else {"m": list(range(len(MOODS))), "l": ["ru", "en"]}
+        cur_m, cur_l = v.get("m"), v.get("l")
+
+        def pick(m=False, l=False, mood=None, lang=None):
+            nv = {"m": cur_m, "l": cur_l}
+            if m:
+                nv["m"] = None if mood == cur_m else mood
+            if l:
+                nv["l"] = None if lang == cur_l else lang
+            p._set_vibe(vibe_id(nv))
+            ui(self._render_customize, 60)
+
+        def caption(text):
+            box.addView(self._text(text, 15, _with_alpha(0xFFFFFFFF, 0.5), "medium", center=True),
+                        self._llp(-1, -2, margins=(0, self.dp(26), 0, self.dp(14))))
+
+        def chips(entries):
+            hs = HorizontalScrollView(box.getContext())
+            hs.setHorizontalScrollBarEnabled(False)
+            row = LinearLayout(box.getContext())
+            row.setOrientation(0)
+            for label, selected, fn in entries:
+                chip = self._text(label, 17, _sgn(0xFF0A0A10) if selected else _sgn(0xFFFFFFFF), "medium", center=True)
+                chip.setBackground(self._round(_sgn(0xFFFFFFFF) if selected else _sgn(0xFF1C1C21), self.dp(28)))
+                chip.setPadding(self.dp(24), 0, self.dp(24), 0)
+                self._click(chip, fn, refresh=False, swipe=False)
+                row.addView(chip, self._llp(-2, self.dp(56), margins=(0, 0, self.dp(8), 0)))
+            hs.addView(row)
+            box.addView(hs, self._llp(-1, -2))
+        box.addView(View(box.getContext()), self._llp(self.dp(40), self.dp(4)))
+        box.addView(self._text(tl("Настроить волну"), 24, _sgn(0xFFFFFFFF), "black", center=True), self._llp(-1, -2, margins=(0, self.dp(18), 0, 0)))
+        acts = [i for i in avail.get("m", []) if MOOD_KEYS[i] in self.ACTIVITIES]
+        moods = [i for i in avail.get("m", []) if MOOD_KEYS[i] not in self.ACTIVITIES]
+        if acts:
+            caption(tl("по занятию"))
+            chips([(tl(MOODS[i][0]), i == cur_m, (lambda i=i: pick(m=True, mood=i))) for i in acts])
+        if moods:
+            caption(tl("по настроению"))
+            grid = None
+            for k, i in enumerate(moods):
+                if k % 4 == 0:
+                    grid = LinearLayout(box.getContext())
+                    grid.setOrientation(0)
+                    box.addView(grid, self._llp(-1, -2, margins=(0, 0, 0, self.dp(14))))
+                cell = LinearLayout(box.getContext())
+                cell.setOrientation(1)
+                cell.setGravity(1)
+                tint = VIBE_TINTS.get(MOOD_KEYS[i], VIBE_TINTS["neutral"])
+                ring = FrameLayout(box.getContext())
+                if i == cur_m:
+                    ring.setBackground(self._round(0, 0, stroke=(self.dp(3), _sgn(0xFFFFFFFF)), oval=True))
+                dot = View(box.getContext())
+                g = GradientDrawable(GradientDrawable.Orientation.TL_BR, jarray(jint)([_mix(tint, _sgn(0xFFFFFFFF), 0.28), tint, _mix(tint, _sgn(0xFF000000), 0.25)]))
+                g.setShape(1)
+                dot.setBackground(g)
+                ring.addView(dot, self._lp(self.dp(68), self.dp(68), 17))
+                cell.addView(ring, self._llp(self.dp(80), self.dp(80)))
+                cell.addView(self._text(tl(MOODS[i][0]), 14, _sgn(0xFFFFFFFF), "medium", center=True, lines=2), self._llp(-1, -2, margins=(0, self.dp(4), 0, 0)))
+                self._click(cell, (lambda i=i: pick(m=True, mood=i)), refresh=False, swipe=False)
+                grid.addView(cell, self._llp(0, -2, 1.0))
+            for _ in range((-len(moods)) % 4):          # keep the last row's circles the same size
+                grid.addView(View(box.getContext()), self._llp(0, 1, 1.0))
+        langs = [l for l in ("ru", "en") if l in avail.get("l", [])]
+        if langs:
+            caption(tl("по языку"))
+            chips([(tl("Русский") if l == "ru" else tl("Зарубежный"), l == cur_l, (lambda l=l: pick(l=True, lang=l))) for l in langs])
+        reset = self._text(tl("Сбросить"), 16, _with_alpha(0xFFFFFFFF, 0.45), "medium", center=True)
+        self._click(reset, lambda: (p._set_vibe(""), ui(self._render_customize, 60)), refresh=False, swipe=False)
+        box.addView(reset, self._llp(-1, self.dp(48), margins=(0, self.dp(22), 0, 0)))
     def _wave_icon(self, lines, size, color):
         import math as _m
         from android.graphics import Bitmap, Canvas, Paint, Path

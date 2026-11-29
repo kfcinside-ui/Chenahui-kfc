@@ -333,6 +333,10 @@ class VibeBook:
 
     def items(self):
         return list(self.jf.data.get("items") or [])
+    def avail(self):
+        """{'m': [mood indexes], 'l': ['ru', 'en']} the channels can offer; every mood before the first build."""
+        a = self.jf.data.get("avail")
+        return a if isinstance(a, dict) else {"m": list(range(len(MOODS))), "l": ["ru", "en"]}
 
     def age(self):
         return time.time() - float(self.jf.data.get("ts") or 0)
@@ -406,6 +410,9 @@ class VibeBook:
                 if any(kk.startswith("g:") and "|" not in kk and VIBE_GENRES[kk[2:]][3] == fam and good[kk] >= VIBE_SAME * good[k]
                        for kk in good):
                     good.pop(k, None)
+        # what the «Настроить волну» sheet may offer: moods and languages with enough tracks
+        avail = {"m": sorted(int(k[2:]) for k in good if k.startswith("m:") and "|" not in k),
+                 "l": [lang for lang in ("ru", "en") if "l:" + lang in good]}
         singles = sorted((k for k in good if "|" not in k and not k.startswith("a:")), key=lambda k: -good[k])[:VIBE_MAX_SINGLE]
         combos = sorted((k for k in good if "|" in k), key=lambda k: -(good[k] ** 0.5) * (1.0 + 0.25 * k.count("|")))
         chosen = singles + combos[:max(0, VIBE_MAX - len(singles))]
@@ -437,6 +444,7 @@ class VibeBook:
                         break
         with self.lock:
             self.jf.data["items"] = items
+            self.jf.data["avail"] = avail
             self.jf.data["ts"] = int(time.time())
             self.jf.data["tracks"] = total
             self.jf.touch()
