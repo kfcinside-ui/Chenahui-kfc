@@ -2,7 +2,7 @@ id: my_wave
 name: "Моя волна · My Wave"
 description: "Бесконечная персональная волна во встроенном плеере Telegram — как «Моя волна» в Яндекс Музыке.\n\n• Треки из выбранных вами каналов и из Избранного\n• Учится на прослушиваниях: дослушали — плюс, пропустили в начале — минус\n• Карусель вайбов из ваших каналов: жанры, 18 настроений, язык, исполнители — нажатие сразу включает\n• Характер волны открывается, когда она узнает ваш вкус\n• Похожие исполнители из Deezer, по желанию из Last.fm\n• Скробблинг в Last.fm (включается в настройках)\n\nЗапуск: три точки на экране чатов или боковое меню → «Моя волна», либо меню ⋮ плеера. Каналы добавляются в настройках плагина или через ⋮ в самом канале. Интерфейс подстраивается под язык приложения или системы (русский или английский).\n\n———\n\nAn endless personal wave in Telegram's built-in player, inspired by My Vibe in Yandex Music.\n\n• Tracks from channels you choose and from Saved Messages\n• Learns from your listening: a track played to the end is a plus, a track skipped early is a minus\n• A carousel of vibes from your channels: genres, 18 moods, language, artists, one tap plays it\n• Wave characters unlock once the wave learns your taste\n• Similar artists from Deezer, or from Last.fm if you want\n• Last.fm scrobbling (turn it on in the settings)\n\nTo start: the three dots on the chats screen or the side menu → “My Wave”, or the player's ⋮ menu. Add channels in the plugin settings or via ⋮ inside the channel. The interface follows the app or system language (Russian or English)."
 author: "@floppamother, Claude opus5.5"
-version: "2.2.3"
+version: "2.2.4"
 icon: "FloppatmotherSet/0"
 app_version: ">=13.1.0"
 sdk_version: ">=1.4.6.1"

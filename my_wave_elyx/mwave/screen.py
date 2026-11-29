@@ -571,6 +571,8 @@ class WaveScreen:
         from org.telegram.messenger import AndroidUtilities
         reuse = self.root is not None
         if not reuse:
+            self.sig = self._head_sig = self._vib_sig = self._vib_drop = None
+            self._vib_done = self._vib_building = False
             self.color = _mood_color(self.p.engine)
             root = FrameLayout(self.ctx)
             root.setBackgroundColor(jint(_sgn(SCREEN_BG)))
@@ -760,11 +762,15 @@ class WaveScreen:
             self._vibes()
         else:
             self._vibes_select(sig[10], restart=reopen)
+        drop = self.dp(self.LOWER) if sig[8] < 0 else 0
+        if drop != getattr(self, "_vib_drop", None):
+            self._vib_drop = drop
+            self.sec["vibes"].setPadding(0, drop, 0, 0)
         prev = old[8] if old is not None else None
         if reopen or old is None or sig[8] != prev or sig[5] != old[5] or not self.sec["streak"].getChildCount():
             self._section("streak")
             if sig[8] >= 0:
-                self._streak(None if reopen else prev)
+                self._streak(None if reopen or prev is None or prev < 0 else prev)
         self._target = self.sec["head"]
         self.pulses = self._pulse_lists["head"]
     def _sync_play_icon(self):
