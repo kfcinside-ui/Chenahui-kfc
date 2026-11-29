@@ -316,27 +316,6 @@ class WaveScreen:
         elif kind == "stop":
             cv.drawRoundRect(jfloat(6), jfloat(6), jfloat(18), jfloat(18), jfloat(2), jfloat(2), paint)
             return bmp
-        elif kind in ("prev", "next"):
-            if kind == "prev":
-                cv.drawRoundRect(jfloat(4.5), jfloat(5), jfloat(7.3), jfloat(19), jfloat(1.2), jfloat(1.2), paint)
-                pts = ((19.5, 5.2), (8.8, 12), (19.5, 18.8))
-            else:
-                cv.drawRoundRect(jfloat(16.7), jfloat(5), jfloat(19.5), jfloat(19), jfloat(1.2), jfloat(1.2), paint)
-                pts = ((4.5, 5.2), (15.2, 12), (4.5, 18.8))
-            path.moveTo(jfloat(pts[0][0]), jfloat(pts[0][1]))
-            path.lineTo(jfloat(pts[1][0]), jfloat(pts[1][1]))
-            path.lineTo(jfloat(pts[2][0]), jfloat(pts[2][1]))
-            path.close()
-            paint.setStrokeJoin(Paint.Join.ROUND)
-            paint.setStrokeWidth(jfloat(1.6))
-            paint.setStyle(Paint.Style.FILL_AND_STROKE)
-        elif kind == "dislike":
-            paint.setStyle(Paint.Style.STROKE)
-            paint.setStrokeWidth(jfloat(2.0))
-            paint.setStrokeCap(Paint.Cap.ROUND)
-            self._icon_path_heart(bmp, cv, paint)
-            cv.drawLine(jfloat(4), jfloat(3.5), jfloat(20), jfloat(20.5), paint)
-            return bmp
         elif kind == "close":
             path.moveTo(jfloat(6), jfloat(6))
             path.lineTo(jfloat(18), jfloat(18))
@@ -771,7 +750,7 @@ class WaveScreen:
             self._head_sig = head
             self._section("head")
             self.play_icon = None
-            self._seek = None
+            self._cap_fill = None
             self._top()
             if sig[0] and sig[2]:
                 self._now_playing()
@@ -855,124 +834,205 @@ class WaveScreen:
         artist = (meta.get("a") or "?").strip()
         n = len(artist)
         big = self._text(artist, 46 if n <= 12 else (40 if n <= 18 else (34 if n <= 26 else 28)), _sgn(0xFFFFFFFF), "black",
-                         center=True, lines=2)
+                         center=True, lines=3)
         try:
             big.setLetterSpacing(jfloat(-0.02))
             big.setLineSpacing(jfloat(0.0), jfloat(0.9))
         except Exception:
             pass
         self._add(big, top=30)
-        cover = self._cover(mo, radius=6)
+        cover = self._cover(mo, radius=8)
         self._click(cover, self._open_player, refresh=False)
-        self._add(cover, h=self.dp(76), w=self.dp(76), top=22, gravity=Gravity.CENTER_HORIZONTAL)
+        self._add(cover, h=self.dp(84), w=self.dp(84), top=22, gravity=Gravity.CENTER_HORIZONTAL)
         glass = _with_alpha(0xFFFFFFFF, 0.09)
         white = _sgn(0xFFFFFFFF)
-        title = self._text(meta.get("t") or "", 15, white, "bold", center=True)
-        title.setBackground(self._round(glass, self.dp(23)))
-        title.setPadding(self.dp(20), 0, self.dp(20), 0)
-        title.setMaxWidth(self.dp(320))
-        self._click(title, self._open_player, refresh=False)
-        self._add(title, h=self.dp(46), w=-2, top=18, gravity=Gravity.CENTER_HORIZONTAL)
-        self._seek_row()
         row = LinearLayout(self.ctx)
         row.setOrientation(0)
-        row.setGravity(17)
-        liked = self.sig[4]
-        lb, _ = self._circle_button("heart" if liked else "heart_line", 46, 0,
-                                    _sgn(0xFFFF4D6A) if liked else white, p.action_like)
-        prev, _ = self._circle_button("prev", 56, 0, white, p.action_prev, refresh=False)
-        self._play_size, self._play_ink = 28, _sgn(0xFF0A0A10)
-        pb, iv = self._circle_button("pause", 64, _with_alpha(0xFFFFFFFF, 0.93), self._play_ink, self._toggle_play, refresh=False)
+        row.setGravity(16)
+        self._play_size, self._play_ink = 22, white
+        pb, iv = self._circle_button("pause", 48, glass, white, self._toggle_play, refresh=False)
         self.play_icon = iv
         self._play_kind = None
-        nxt, _ = self._circle_button("next", 56, 0, white, p.action_next, refresh=False)
-        db, _ = self._circle_button("dislike", 46, 0, _with_alpha(0xFFFFFFFF, 0.8), p.action_dislike)
-        for view, size in ((lb, 46), (prev, 56), (pb, 64), (nxt, 56), (db, 46)):
-            slot = LinearLayout(self.ctx)
-            slot.setGravity(17)
-            slot.addView(view, self._llp(self.dp(size), self.dp(size)))
-            row.addView(slot, self._llp(0, self.dp(64), 1.0))
-        self._add(row, top=10)
+        row.addView(pb, self._llp(self.dp(48), self.dp(48)))
+        row.addView(self._capsule(meta.get("t") or "", glass), self._llp(0, self.dp(48), 1.0, margins=(self.dp(8), 0, self.dp(8), 0)))
+        liked = self.sig[4]
+        lb, _ = self._circle_button("heart" if liked else "heart_line", 48, glass,
+                                    _sgn(0xFFFF4D6A) if liked else white, p.action_like)
+        row.addView(lb, self._llp(self.dp(48), self.dp(48)))
+        self._add(row, top=18)
         self._sync_play_icon()
         self._sync_progress()
     @staticmethod
     def _clock(sec):
         sec = max(0, int(sec))
         return "%d:%02d" % (sec // 60, sec % 60)
-    def _seek_row(self):
-        from android.widget import LinearLayout, SeekBar
-        from android.content.res import ColorStateList
+    def _capsule(self, text, glass):
+        from android.widget import FrameLayout
+        from android.view import View
+        cap = FrameLayout(self.ctx)
+        cap.setBackground(self._round(glass, self.dp(24)))
+        cap.setClipToOutline(True)
+        fill = View(self.ctx)
+        fill.setBackgroundColor(jint(_with_alpha(0xFFFFFFFF, 0.13)))
+        fill.setPivotX(jfloat(0.0))
+        fill.setScaleX(jfloat(0.0))
+        cap.addView(fill, self._lp(-1, -1))
+        title = self._text(text, 15, _sgn(0xFFFFFFFF), "bold", center=True)
+        title.setPadding(self.dp(16), 0, self.dp(16), 0)
+        cap.addView(title, self._lp(-1, -1))
+        self._cap, self._cap_fill, self._cap_title, self._cap_text = cap, fill, title, text
+        self._cap_v = None
+        self._cap_total = 0
+        self._seeking = False
+        self._seek_frac = 0.0
+        self._cap_listen(cap)
+        came = getattr(self, "_slide_from", None)
+        if came is not None and time.time() - came[1] < 4:
+            self._slide_from = None
+            title.setTranslationX(jfloat(float(self.dp(70) * (1 if came[0] < 0 else -1))))
+            title.setAlpha(jfloat(0.0))
+            title.animate().translationX(jfloat(0.0)).alpha(jfloat(1.0)).setDuration(jlong(220)).start()
+        return cap
+    def _cap_listen(self, cap):
         from java import jclass, dynamic_proxy
-        white = _sgn(0xFFFFFFFF)
-        row = LinearLayout(self.ctx)
-        row.setOrientation(0)
-        row.setGravity(16)
-        left = self._text("0:00", 12, _with_alpha(0xFFFFFFFF, 0.6), "medium")
-        right = self._text("0:00", 12, _with_alpha(0xFFFFFFFF, 0.6), "medium")
-        right.setGravity(5 | 16)
-        sb = SeekBar(self.ctx)
-        sb.setMax(1000)
-        try:
-            sb.setProgressTintList(ColorStateList.valueOf(jint(white)))
-            sb.setProgressBackgroundTintList(ColorStateList.valueOf(jint(_with_alpha(0xFFFFFFFF, 0.25))))
-            sb.setThumbTintList(ColorStateList.valueOf(jint(white)))
-            sb.setSplitTrack(False)
-        except Exception:
-            pass
-        sb.setPadding(self.dp(12), self.dp(10), self.dp(12), self.dp(10))
+        from android.os import Handler, Looper
+        from android_utils import R as JRunnable
         screen = self
+        st = {"x0": 0.0, "y0": 0.0, "x": 0.0, "mode": None, "lx": 0.0, "lt": 0.0, "vx": 0.0}
+        handler = Handler(Looper.getMainLooper())
 
-        class _Seek(dynamic_proxy(jclass("android.widget.SeekBar$OnSeekBarChangeListener"))):
-            def onProgressChanged(self, bar, value, user):
-                if user:
+        def hold():
+            if st["mode"] is None and screen._cap is cap and screen.open:
+                st["mode"] = "seek"
+                screen._seeking = True
+                try:
+                    cap.performHapticFeedback(0)
+                    cap.getParent().requestDisallowInterceptTouchEvent(True)
+                except Exception:
+                    pass
+                screen._seek_preview(st["x"])
+        runner = JRunnable(hold)
+
+        class _Touch(dynamic_proxy(jclass("android.view.View$OnTouchListener"))):
+            def onTouch(self, v, e):
+                try:
+                    return screen._cap_touch(v, e, st, handler, runner)
+                except Exception:
+                    wlog_exc("capsule touch")
+                    return False
+        self._cap_keep = (runner, _Touch())
+        cap.setOnTouchListener(self._cap_keep[1])
+    def _cap_touch(self, v, e, st, handler, runner):
+        act = int(e.getActionMasked())
+        rx, ry = float(e.getRawX()), float(e.getRawY())
+        st["x"] = float(e.getX())
+        now = time.time()
+        w = float(v.getWidth() or 1)
+        if act == 0:
+            st.update(x0=rx, y0=ry, mode=None, lx=rx, lt=now, vx=0.0)
+            handler.postDelayed(runner, jlong(300))
+            return True
+        if act == 2:
+            dt = now - st["lt"]
+            if dt > 0:
+                st["vx"] = (rx - st["lx"]) / dt
+            st["lx"], st["lt"] = rx, now
+            dx, dy = rx - st["x0"], ry - st["y0"]
+            if st["mode"] == "seek":
+                self._seek_preview(st["x"])
+                return True
+            if st["mode"] is None and max(abs(dx), abs(dy)) > self.dp(8):
+                handler.removeCallbacks(runner)
+                if abs(dx) > abs(dy):
+                    st["mode"] = "swipe"
                     try:
-                        left.setText(screen._clock(screen._seek_total * int(value) / 1000.0))
+                        v.getParent().requestDisallowInterceptTouchEvent(True)
                     except Exception:
                         pass
-            def onStartTrackingTouch(self, bar):
-                screen._seeking = True
-            def onStopTrackingTouch(self, bar):
-                try:
-                    screen.p.seek_to(int(bar.getProgress()) / 1000.0)
-                except Exception:
-                    wlog_exc("seek")
-                screen._seek_v = int(bar.getProgress())
-                ui(lambda: setattr(screen, "_seeking", False), 400)
-        self._seek_listener = _Seek()
-        sb.setOnSeekBarChangeListener(self._seek_listener)
-        row.addView(left, self._llp(self.dp(40), -2))
-        row.addView(sb, self._llp(0, self.dp(40), 1.0))
-        row.addView(right, self._llp(self.dp(40), -2))
-        self._seek, self._seek_left, self._seek_right = sb, left, right
-        self._seeking = False
-        self._seek_v = self._seek_sec = None
-        self._seek_total = 0
-        self._add(row, top=18)
+                else:
+                    st["mode"] = "scroll"
+            if st["mode"] == "swipe":
+                t = self._cap_title
+                t.setTranslationX(jfloat(dx))
+                t.setAlpha(jfloat(max(0.15, 1.0 - abs(dx) / w)))
+            return True
+        if act in (1, 3):
+            handler.removeCallbacks(runner)
+            mode, st["mode"] = st["mode"], None
+            dx = rx - st["x0"]
+            if mode == "seek":
+                if act == 1:
+                    try:
+                        self.p.seek_to(self._seek_frac)
+                    except Exception:
+                        wlog_exc("seek")
+                self._end_seek()
+            elif mode == "swipe":
+                quick = abs(dx) > 0.08 * w and abs(st["vx"]) > self.dp(500) and st["vx"] * dx > 0
+                if act == 1 and (abs(dx) > 0.28 * w or quick):
+                    self._swipe_track(-1 if dx < 0 else 1, w)
+                else:
+                    self._cap_title.animate().translationX(jfloat(0.0)).alpha(jfloat(1.0)).setDuration(jlong(180)).start()
+            elif act == 1 and mode is None:
+                self._open_player()
+            return True
+        return True
+    def _seek_preview(self, x):
+        fill = self._cap_fill
+        w = float(self._cap.getWidth() or 1)
+        frac = max(0.0, min(1.0, x / w))
+        self._seek_frac = frac
+        fill.animate().cancel()
+        fill.setScaleX(jfloat(frac))
+        total = self._cap_total
+        self._cap_title.setText("%s / %s" % (self._clock(total * frac), self._clock(total)))
+    def _end_seek(self):
+        self._cap_title.setText(self._cap_text)
+        self._cap_v = int(self._seek_frac * 1000)
+        ui(lambda: setattr(self, "_seeking", False), 500)
+    def _swipe_track(self, direction, w):
+        t = self._cap_title
+        t.animate().translationX(jfloat(w * direction)).alpha(jfloat(0.0)).setDuration(jlong(160)).start()
+        self._slide_from = (direction, time.time())
+        try:
+            if direction < 0:
+                self.p.action_next()
+            else:
+                self.p.action_prev(track=True)
+        except Exception:
+            wlog_exc("capsule swipe")
+
+        def back():
+            if self._cap_title is t:
+                self._slide_from = None
+                t.setTranslationX(jfloat(-w * direction * 0.4))
+                t.animate().translationX(jfloat(0.0)).alpha(jfloat(1.0)).setDuration(jlong(220)).start()
+        ui(back, 900)
     def _sync_progress(self):
-        sb = getattr(self, "_seek", None)
-        if sb is None or getattr(self, "_seeking", False):
+        fill = getattr(self, "_cap_fill", None)
+        if fill is None or getattr(self, "_seeking", False):
             return
         try:
             from org.telegram.messenger import MediaController
             mo = MediaController.getInstance().getPlayingMessageObject()
             if mo is None:
                 return
-            total = int(float(mo.getDuration()))
-            if total != self._seek_total:
-                self._seek_total = total
-                self._seek_right.setText(self._clock(total))
-            v = int(max(0.0, min(1.0, float(mo.audioProgress))) * 1000)
-            if v != self._seek_v:
-                jump = self._seek_v is None or abs(v - self._seek_v) > 60
-                self._seek_v = v
-                try:
-                    sb.setProgress(v, not jump)
-                except Exception:
-                    sb.setProgress(v)
-            sec = int(mo.audioProgressSec)
-            if sec != self._seek_sec:
-                self._seek_sec = sec
-                self._seek_left.setText(self._clock(sec))
+            self._cap_total = int(float(mo.getDuration()))
+            frac = max(0.0, min(1.0, float(mo.audioProgress)))
+            v = int(frac * 1000)
+            if v == self._cap_v:
+                return
+            jump = self._cap_v is None or abs(v - self._cap_v) > 60
+            self._cap_v = v
+            if jump:
+                fill.animate().cancel()
+                fill.setScaleX(jfloat(frac))
+            else:
+                lin = getattr(self, "_linear", None)
+                if lin is None:
+                    from android.view.animation import LinearInterpolator
+                    lin = self._linear = LinearInterpolator()
+                fill.animate().scaleX(jfloat(frac)).setDuration(jlong(self.TICK_MS)).setInterpolator(lin).start()
         except Exception:
             pass
     def _cover(self, mo, radius=12):

@@ -1595,7 +1595,7 @@ class MyWavePlugin(BasePlugin):
             self._invalidate_tentative()
     def action_next(self):
         MediaController.getInstance().playNextMessage()
-    def action_prev(self):
+    def action_prev(self, track=False):
         mc = MediaController.getInstance()
         mo = mc.getPlayingMessageObject()
         if mo is None:
@@ -1605,7 +1605,7 @@ class MyWavePlugin(BasePlugin):
         except Exception:
             sec = 0
         key = mo_key(mo)
-        if (sec <= 5 and self.active and self._is_wave_key(key) and 0 < self.ptr < len(self.timeline)
+        if ((track or sec <= 5) and self.active and self._is_wave_key(key) and 0 < self.ptr < len(self.timeline)
                 and self.timeline[self.ptr].pk == key):
             item = self.timeline[self.ptr - 1]
             try:
