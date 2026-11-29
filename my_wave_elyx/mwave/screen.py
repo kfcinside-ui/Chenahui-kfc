@@ -89,7 +89,7 @@ def _mood_color(engine):
     except Exception:
         return _sgn(MOOD_COLORS[None])
 class WaveScreen:
-    TICK_MS = 700
+    TICK_MS = 500
     def __init__(self, plugin, host, bar, tab):
         self.p = plugin
         self.host = host
@@ -315,6 +315,27 @@ class WaveScreen:
             return bmp
         elif kind == "stop":
             cv.drawRoundRect(jfloat(6), jfloat(6), jfloat(18), jfloat(18), jfloat(2), jfloat(2), paint)
+            return bmp
+        elif kind in ("prev", "next"):
+            if kind == "prev":
+                cv.drawRoundRect(jfloat(4.5), jfloat(5), jfloat(7.3), jfloat(19), jfloat(1.2), jfloat(1.2), paint)
+                pts = ((19.5, 5.2), (8.8, 12), (19.5, 18.8))
+            else:
+                cv.drawRoundRect(jfloat(16.7), jfloat(5), jfloat(19.5), jfloat(19), jfloat(1.2), jfloat(1.2), paint)
+                pts = ((4.5, 5.2), (15.2, 12), (4.5, 18.8))
+            path.moveTo(jfloat(pts[0][0]), jfloat(pts[0][1]))
+            path.lineTo(jfloat(pts[1][0]), jfloat(pts[1][1]))
+            path.lineTo(jfloat(pts[2][0]), jfloat(pts[2][1]))
+            path.close()
+            paint.setStrokeJoin(Paint.Join.ROUND)
+            paint.setStrokeWidth(jfloat(1.6))
+            paint.setStyle(Paint.Style.FILL_AND_STROKE)
+        elif kind == "dislike":
+            paint.setStyle(Paint.Style.STROKE)
+            paint.setStrokeWidth(jfloat(2.0))
+            paint.setStrokeCap(Paint.Cap.ROUND)
+            self._icon_path_heart(bmp, cv, paint)
+            cv.drawLine(jfloat(4), jfloat(3.5), jfloat(20), jfloat(20.5), paint)
             return bmp
         elif kind == "close":
             path.moveTo(jfloat(6), jfloat(6))
@@ -738,6 +759,7 @@ class WaveScreen:
         if not self.open:
             return
         self._sync_play_icon()
+        self._sync_progress()
         sig = self._signature()
         if sig == self.sig and not force:
             return
@@ -749,6 +771,7 @@ class WaveScreen:
             self._head_sig = head
             self._section("head")
             self.play_icon = None
+            self._seek = None
             self._top()
             if sig[0] and sig[2]:
                 self._now_playing()
@@ -783,7 +806,7 @@ class WaveScreen:
             kind = "play" if paused else "pause"
             if getattr(self, "_play_kind", None) != kind:
                 self._play_kind = kind
-                iv.setImageBitmap(self._icon(kind, self.dp(20), _sgn(0xFFFFFFFF)))
+                iv.setImageBitmap(self._icon(kind, self.dp(getattr(self, "_play_size", 20)), getattr(self, "_play_ink", _sgn(0xFFFFFFFF))))
         except Exception:
             pass
     def _add(self, view, h=-2, top=0, bottom=0, w=-1, gravity=None):
@@ -843,24 +866,115 @@ class WaveScreen:
         self._click(cover, self._open_player, refresh=False)
         self._add(cover, h=self.dp(76), w=self.dp(76), top=22, gravity=Gravity.CENTER_HORIZONTAL)
         glass = _with_alpha(0xFFFFFFFF, 0.09)
+        white = _sgn(0xFFFFFFFF)
+        title = self._text(meta.get("t") or "", 15, white, "bold", center=True)
+        title.setBackground(self._round(glass, self.dp(23)))
+        title.setPadding(self.dp(20), 0, self.dp(20), 0)
+        title.setMaxWidth(self.dp(320))
+        self._click(title, self._open_player, refresh=False)
+        self._add(title, h=self.dp(46), w=-2, top=18, gravity=Gravity.CENTER_HORIZONTAL)
+        self._seek_row()
+        row = LinearLayout(self.ctx)
+        row.setOrientation(0)
+        row.setGravity(17)
+        liked = self.sig[4]
+        lb, _ = self._circle_button("heart" if liked else "heart_line", 46, 0,
+                                    _sgn(0xFFFF4D6A) if liked else white, p.action_like)
+        prev, _ = self._circle_button("prev", 56, 0, white, p.action_prev, refresh=False)
+        self._play_size, self._play_ink = 28, _sgn(0xFF0A0A10)
+        pb, iv = self._circle_button("pause", 64, _with_alpha(0xFFFFFFFF, 0.93), self._play_ink, self._toggle_play, refresh=False)
+        self.play_icon = iv
+        self._play_kind = None
+        nxt, _ = self._circle_button("next", 56, 0, white, p.action_next, refresh=False)
+        db, _ = self._circle_button("dislike", 46, 0, _with_alpha(0xFFFFFFFF, 0.8), p.action_dislike)
+        for view, size in ((lb, 46), (prev, 56), (pb, 64), (nxt, 56), (db, 46)):
+            slot = LinearLayout(self.ctx)
+            slot.setGravity(17)
+            slot.addView(view, self._llp(self.dp(size), self.dp(size)))
+            row.addView(slot, self._llp(0, self.dp(64), 1.0))
+        self._add(row, top=10)
+        self._sync_play_icon()
+        self._sync_progress()
+    @staticmethod
+    def _clock(sec):
+        sec = max(0, int(sec))
+        return "%d:%02d" % (sec // 60, sec % 60)
+    def _seek_row(self):
+        from android.widget import LinearLayout, SeekBar
+        from android.content.res import ColorStateList
+        from java import jclass, dynamic_proxy
+        white = _sgn(0xFFFFFFFF)
         row = LinearLayout(self.ctx)
         row.setOrientation(0)
         row.setGravity(16)
-        pb, iv = self._circle_button("pause", 46, glass, _sgn(0xFFFFFFFF), self._toggle_play, refresh=False)
-        self.play_icon = iv
-        self._play_kind = None
-        row.addView(pb, self._llp(self.dp(46), self.dp(46)))
-        title = self._text(meta.get("t") or "", 15, _sgn(0xFFFFFFFF), "bold", center=True)
-        title.setBackground(self._round(glass, self.dp(23)))
-        title.setPadding(self.dp(16), 0, self.dp(16), 0)
-        self._click(title, self._open_player, refresh=False)
-        row.addView(title, self._llp(0, self.dp(46), 1.0, margins=(self.dp(8), 0, self.dp(8), 0)))
-        liked = self.sig[4]
-        lb, _ = self._circle_button("heart" if liked else "heart_line", 46, glass,
-                                    _sgn(0xFFFF4D6A) if liked else _sgn(0xFFFFFFFF), p.action_like)
-        row.addView(lb, self._llp(self.dp(46), self.dp(46)))
+        left = self._text("0:00", 12, _with_alpha(0xFFFFFFFF, 0.6), "medium")
+        right = self._text("0:00", 12, _with_alpha(0xFFFFFFFF, 0.6), "medium")
+        right.setGravity(5 | 16)
+        sb = SeekBar(self.ctx)
+        sb.setMax(1000)
+        try:
+            sb.setProgressTintList(ColorStateList.valueOf(jint(white)))
+            sb.setProgressBackgroundTintList(ColorStateList.valueOf(jint(_with_alpha(0xFFFFFFFF, 0.25))))
+            sb.setThumbTintList(ColorStateList.valueOf(jint(white)))
+            sb.setSplitTrack(False)
+        except Exception:
+            pass
+        sb.setPadding(self.dp(12), self.dp(10), self.dp(12), self.dp(10))
+        screen = self
+
+        class _Seek(dynamic_proxy(jclass("android.widget.SeekBar$OnSeekBarChangeListener"))):
+            def onProgressChanged(self, bar, value, user):
+                if user:
+                    try:
+                        left.setText(screen._clock(screen._seek_total * int(value) / 1000.0))
+                    except Exception:
+                        pass
+            def onStartTrackingTouch(self, bar):
+                screen._seeking = True
+            def onStopTrackingTouch(self, bar):
+                try:
+                    screen.p.seek_to(int(bar.getProgress()) / 1000.0)
+                except Exception:
+                    wlog_exc("seek")
+                screen._seek_v = int(bar.getProgress())
+                ui(lambda: setattr(screen, "_seeking", False), 400)
+        self._seek_listener = _Seek()
+        sb.setOnSeekBarChangeListener(self._seek_listener)
+        row.addView(left, self._llp(self.dp(40), -2))
+        row.addView(sb, self._llp(0, self.dp(40), 1.0))
+        row.addView(right, self._llp(self.dp(40), -2))
+        self._seek, self._seek_left, self._seek_right = sb, left, right
+        self._seeking = False
+        self._seek_v = self._seek_sec = None
+        self._seek_total = 0
         self._add(row, top=18)
-        self._sync_play_icon()
+    def _sync_progress(self):
+        sb = getattr(self, "_seek", None)
+        if sb is None or getattr(self, "_seeking", False):
+            return
+        try:
+            from org.telegram.messenger import MediaController
+            mo = MediaController.getInstance().getPlayingMessageObject()
+            if mo is None:
+                return
+            total = int(float(mo.getDuration()))
+            if total != self._seek_total:
+                self._seek_total = total
+                self._seek_right.setText(self._clock(total))
+            v = int(max(0.0, min(1.0, float(mo.audioProgress))) * 1000)
+            if v != self._seek_v:
+                jump = self._seek_v is None or abs(v - self._seek_v) > 60
+                self._seek_v = v
+                try:
+                    sb.setProgress(v, not jump)
+                except Exception:
+                    sb.setProgress(v)
+            sec = int(mo.audioProgressSec)
+            if sec != self._seek_sec:
+                self._seek_sec = sec
+                self._seek_left.setText(self._clock(sec))
+        except Exception:
+            pass
     def _cover(self, mo, radius=12):
         from android.widget import FrameLayout
         box = FrameLayout(self.ctx)

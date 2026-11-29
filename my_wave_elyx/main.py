@@ -1593,6 +1593,33 @@ class MyWavePlugin(BasePlugin):
             self.net_q.submit("sim_" + ak, lambda: self._safe_net(lambda: self.sim.fetch_similar(meta["a"])))
         if self.active:
             self._invalidate_tentative()
+    def action_next(self):
+        MediaController.getInstance().playNextMessage()
+    def action_prev(self):
+        mc = MediaController.getInstance()
+        mo = mc.getPlayingMessageObject()
+        if mo is None:
+            return
+        try:
+            sec = int(mo.audioProgressSec)
+        except Exception:
+            sec = 0
+        key = mo_key(mo)
+        if (sec <= 5 and self.active and self._is_wave_key(key) and 0 < self.ptr < len(self.timeline)
+                and self.timeline[self.ptr].pk == key):
+            item = self.timeline[self.ptr - 1]
+            try:
+                item.mo.resetPlayingProgress()
+            except Exception:
+                pass
+            self._play_item(item)
+            return
+        mc.seekToProgress(mo, jfloat(0.0))
+    def seek_to(self, frac):
+        mc = MediaController.getInstance()
+        mo = mc.getPlayingMessageObject()
+        if mo is not None:
+            mc.seekToProgress(mo, jfloat(max(0.0, min(1.0, float(frac)))))
     def action_dislike(self):
         mo, meta = self._current_keys()
         if not meta:
