@@ -348,6 +348,160 @@ def supersampled_rect(w, h, r, ss=3):
     return big.resize((w, h), Image.LANCZOS)
 
 
+# ---------------------------------------------------------------- vibe carousel (Yandex-like domes and glyphs)
+
+VIBE_COLORS = {  # dome colour per mood; «neutral» is a vibe without a mood, «artist» an artist's vibe
+    "sad": (22, 20, 178), "energetic": (214, 70, 8), "calm": (0, 128, 146), "dark": (176, 0, 44),
+    "neutral": (84, 104, 146), "artist": (84, 44, 178),
+}
+
+
+def vibe_dome(key, w=360, h=600):
+    """An asymmetric hill: the top rises to a peak right of the middle and falls steeply on the right, where a thin
+    light rim runs along the edge; to the left and to the bottom the colour sinks into black."""
+    col = np.array(VIBE_COLORS[key], np.float32)
+    ss = 2
+    W, H = w * ss, h * ss
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    xc, yb = W * 0.60, H * 0.36
+    ar, al, b = W * 0.34, W * 0.75, H * 0.26
+    a = np.where(xx >= xc, ar, al)
+    t = np.clip((xx - xc) / a, -1, 1)
+    top = yb - b * np.sqrt(np.clip(1 - t * t, 0, 1))
+    right = xc + ar
+    inside = (yy >= top) & (xx <= right)
+    # soft edge (anti-aliased) from the distance to the top curve and to the right side
+    edge = np.minimum(np.clip((yy - top) / 3.0, 0, 1), np.clip((right - xx) / 3.0, 0, 1))
+    m = np.where(inside, edge, 0.0)
+    m[yy < top - 1] = 0
+    # light: strongest just under the top-right edge, darker towards the left and the bottom
+    lx, ly = W * 0.74, H * 0.20
+    d = np.sqrt(((xx - lx) / (W * 0.62)) ** 2 + ((yy - ly) / (H * 0.62)) ** 2)
+    light = np.clip(1.15 - d, 0, 1) ** 1.3
+    left_fade = np.clip((xx - W * 0.04) / (W * 0.52), 0, 1) ** 1.6
+    down_fade = np.clip(1.0 - (yy - H * 0.30) / (H * 0.66), 0, 1) ** 1.5
+    a_ = m * left_fade * down_fade
+    rgb = col[None, None, :] * (0.35 + 0.9 * light[..., None])
+    rgb = rgb + (255 - rgb) * np.clip(light - 0.85, 0, 1)[..., None] * 0.4
+    # the rim: a thin bright line along the top-right edge
+    dist_top = np.abs(yy - top)
+    dist_right = np.abs(xx - right)
+    on_curve = np.exp(-(dist_top / 2.2) ** 2) * (xx > W * 0.38) * (xx <= right + 1)
+    on_side = np.exp(-(dist_right / 2.2) ** 2) * (yy > yb - 2)
+    rim = np.maximum(on_curve * np.clip((xx - W * 0.38) / (W * 0.25), 0, 1), on_side * np.clip(1 - (yy - yb) / (H * 0.10), 0, 1))
+    rim *= down_fade
+    rim_col = np.array([255, 255, 255], np.float32) * 0.55 + col * 0.45
+    out_a = np.clip(a_ + rim * 0.75, 0, 1)
+    out_rgb = (rgb * a_[..., None] + rim_col * (rim * 0.75)[..., None]) / np.maximum(out_a[..., None], 1e-4)
+    glow = blur(m * down_fade * left_fade, 18) * 0.35
+    ga = np.clip(glow * (1 - out_a), 0, 1)
+    fin_a = out_a + ga
+    fin_rgb = (out_rgb * out_a[..., None] + col * ga[..., None]) / np.maximum(fin_a[..., None], 1e-4)
+    img = Image.fromarray(np.dstack([np.clip(fin_rgb, 0, 255), np.clip(fin_a, 0, 1) * 255]).astype(np.uint8), "RGBA")
+    return img.resize((w, h), Image.LANCZOS)
+
+
+def _glyph_mask(kind, n):
+    s = n * 3
+    im = Image.new("L", (s, s), 0)
+    d = ImageDraw.Draw(im)
+    P = lambda pts: [(x * s, y * s) for x, y in pts]
+    if kind == "any":            # three gently bowed lines, the widest on top
+        for y, w in ((0.30, 0.86), (0.50, 0.70), (0.70, 0.52)):
+            pts = [(0.5 - w / 2 + w * i / 30.0, y + 0.035 * math.sin(math.pi * i / 30.0)) for i in range(31)]
+            d.line(P(pts), fill=255, width=int(0.075 * s), joint="curve")
+    elif kind == "rap":          # a stencil letter with a cut
+        d.polygon(P([(0.18, 0.12), (0.62, 0.12), (0.80, 0.30), (0.62, 0.48), (0.84, 0.88), (0.60, 0.88), (0.44, 0.54), (0.40, 0.54), (0.40, 0.88), (0.18, 0.88)]), fill=255)
+        d.rectangle((0.40 * s, 0.27 * s, 0.56 * s, 0.38 * s), fill=0)
+    elif kind == "rock":         # a zigzag bolt
+        d.polygon(P([(0.40, 0.06), (0.86, 0.06), (0.62, 0.40), (0.84, 0.40), (0.28, 0.94), (0.44, 0.52), (0.16, 0.52)]), fill=255)
+    elif kind == "pop":          # a puffy four-point burst
+        d.polygon(P([(0.5, 0.04), (0.62, 0.38), (0.96, 0.5), (0.62, 0.62), (0.5, 0.96), (0.38, 0.62), (0.04, 0.5), (0.38, 0.38)]), fill=255)
+        d.ellipse((0.30 * s, 0.30 * s, 0.70 * s, 0.70 * s), fill=255)
+    elif kind == "electro":      # stepped blocks
+        for x0, y0, x1, y1 in ((0.12, 0.56, 0.36, 0.88), (0.38, 0.34, 0.62, 0.88), (0.64, 0.12, 0.88, 0.88)):
+            d.rounded_rectangle((x0 * s, y0 * s, x1 * s, y1 * s), int(0.05 * s), fill=255)
+    elif kind == "metal":        # a jagged crown
+        d.polygon(P([(0.08, 0.90), (0.08, 0.30), (0.28, 0.52), (0.40, 0.10), (0.54, 0.48), (0.70, 0.18), (0.92, 0.56), (0.92, 0.90)]), fill=255)
+    elif kind == "punk":         # an angular N-bolt
+        d.polygon(P([(0.14, 0.88), (0.30, 0.12), (0.52, 0.56), (0.64, 0.12), (0.90, 0.12), (0.70, 0.88), (0.50, 0.46), (0.40, 0.88)]), fill=255)
+    elif kind == "alt":          # a splat
+        for cx, cy, r in ((0.5, 0.52, 0.30), (0.26, 0.30, 0.15), (0.76, 0.26, 0.13), (0.82, 0.70, 0.12), (0.22, 0.76, 0.11)):
+            d.ellipse(((cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s), fill=255)
+    elif kind == "jazz":         # a hook with a ball
+        d.arc((0.20 * s, 0.30 * s, 0.70 * s, 0.92 * s), 20, 200, fill=255, width=int(0.15 * s))
+        d.rectangle((0.55 * s, 0.10 * s, 0.70 * s, 0.62 * s), fill=255)
+        d.ellipse((0.62 * s, 0.04 * s, 0.90 * s, 0.30 * s), fill=255)
+    elif kind == "classic":      # an arch on columns
+        d.rectangle((0.14 * s, 0.40 * s, 0.86 * s, 0.90 * s), fill=255)
+        d.pieslice((0.14 * s, 0.10 * s, 0.86 * s, 0.72 * s), 180, 360, fill=255)
+        d.rounded_rectangle((0.38 * s, 0.50 * s, 0.62 * s, 0.92 * s), int(0.1 * s), fill=0)
+    elif kind == "rnb":          # a split heart
+        d.ellipse((0.08 * s, 0.14 * s, 0.52 * s, 0.56 * s), fill=255)
+        d.ellipse((0.48 * s, 0.14 * s, 0.92 * s, 0.56 * s), fill=255)
+        d.polygon(P([(0.10, 0.44), (0.90, 0.44), (0.50, 0.92)]), fill=255)
+        d.rectangle((0.47 * s, 0.10 * s, 0.53 * s, 0.62 * s), fill=0)
+    elif kind == "chill":        # a cloud
+        for cx, cy, r in ((0.32, 0.58, 0.20), (0.52, 0.42, 0.25), (0.72, 0.58, 0.19)):
+            d.ellipse(((cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s), fill=255)
+        d.rounded_rectangle((0.14 * s, 0.56 * s, 0.88 * s, 0.78 * s), int(0.11 * s), fill=255)
+    elif kind == "ru":           # a stencil «Я»
+        d.polygon(P([(0.84, 0.10), (0.84, 0.90), (0.62, 0.90), (0.62, 0.62), (0.46, 0.62), (0.28, 0.90), (0.06, 0.90), (0.30, 0.56),
+                     (0.16, 0.44), (0.16, 0.24), (0.32, 0.10)]), fill=255)
+        d.rectangle((0.38 * s, 0.27 * s, 0.62 * s, 0.44 * s), fill=0)
+    elif kind == "foreign":      # a stencil «A»
+        d.polygon(P([(0.38, 0.08), (0.62, 0.08), (0.92, 0.92), (0.68, 0.92), (0.60, 0.70), (0.40, 0.70), (0.32, 0.92), (0.08, 0.92)]), fill=255)
+        d.polygon(P([(0.50, 0.32), (0.56, 0.52), (0.44, 0.52)]), fill=0)
+    elif kind == "sad":          # a drop with a smaller one
+        d.ellipse((0.18 * s, 0.38 * s, 0.70 * s, 0.90 * s), fill=255)
+        d.polygon(P([(0.19, 0.58), (0.44, 0.06), (0.69, 0.58)]), fill=255)
+        d.ellipse((0.70 * s, 0.20 * s, 0.90 * s, 0.40 * s), fill=255)
+    elif kind == "energetic":    # a burst of rays
+        pts = []
+        for i in range(14):
+            r = 0.47 if i % 2 == 0 else 0.20
+            a = i * math.pi / 7 - math.pi / 2
+            pts.append((0.5 + r * math.cos(a), 0.5 + r * math.sin(a)))
+        d.polygon(P(pts), fill=255)
+    elif kind == "calm":         # a soft wave blob
+        pts = []
+        for i in range(41):
+            x = 0.06 + 0.88 * i / 40
+            pts.append((x, 0.46 + 0.12 * math.sin(i / 40 * 2 * math.pi * 1.2)))
+        d.polygon(P(pts + [(0.94, 0.86), (0.06, 0.86)]), fill=255)
+    elif kind == "dark":         # a crescent
+        d.ellipse((0.10 * s, 0.10 * s, 0.86 * s, 0.86 * s), fill=255)
+        d.ellipse((0.34 * s, 0.00 * s, 1.06 * s, 0.70 * s), fill=0)
+    return im.resize((n, n), Image.LANCZOS)
+
+
+GLYPHS = ("any", "rap", "rock", "pop", "electro", "metal", "punk", "alt", "jazz", "classic", "rnb", "chill", "ru", "foreign",
+          "sad", "energetic", "calm", "dark")
+
+
+def glyph(kind, color, n=210):
+    """A frosted abstract figure: lighter than its dome, soft blurred edges, a faint light rim and a glow."""
+    pad = int(n * 0.18)
+    N = n + pad * 2
+    m = Image.new("L", (N, N), 0)
+    m.paste(_glyph_mask(kind, n), (pad, pad))
+    ma = np.asarray(m, dtype=np.float32) / 255.0
+    soft = blur(ma, n * 0.006)
+    col = np.array(color, np.float32)
+    white = kind == "any"
+    base = np.array([255, 255, 255], np.float32) if white else col + (255 - col) * 0.38
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32) / N
+    shade = 1.0 + 0.18 * (1 - yy) - 0.10 * xx
+    rgb = np.clip(base[None, None, :] * shade[..., None], 0, 255)
+    rim = np.clip(soft - blur(ma, n * 0.03), 0, 1) * 1.6
+    rgb = rgb + (255 - rgb) * np.clip(rim, 0, 1)[..., None] * 0.45
+    a = np.clip(soft * (1.0 if white else 0.9), 0, 1)
+    glow = blur(ma, n * 0.07) * (0.0 if white else 0.32)
+    fa = np.clip(a + glow * (1 - a), 0, 1)
+    frgb = (rgb * a[..., None] + base * (glow * (1 - a))[..., None]) / np.maximum(fa[..., None], 1e-4)
+    return Image.fromarray(np.dstack([np.clip(frgb, 0, 255), fa * 255]).astype(np.uint8), "RGBA")
+
+
 def save(img, name, webp=False):
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, name)
