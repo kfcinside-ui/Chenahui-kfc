@@ -592,6 +592,8 @@ class WaveScreen:
                 box.setOrientation(1)
                 box.setClipChildren(False)
                 box.setClipToPadding(False)
+                if name == "head":
+                    box.setMinimumHeight(self.dp(self.HEAD_H))
                 content.addView(box, self._llp(-1, -2))
                 self.sec[name] = box
             content.addView(View(self.ctx), self._llp(-1, 0, 1.0))
@@ -844,14 +846,18 @@ class WaveScreen:
         mo, meta = p._current_keys()
         artist = (meta.get("a") or "?").strip()
         n = len(artist)
-        big = self._text(artist, 46 if n <= 12 else (40 if n <= 18 else (34 if n <= 26 else 28)), _sgn(0xFFFFFFFF), "black",
-                         center=True, lines=3)
+        big = self._text(artist, 46 if n <= 12 else (34 if n <= 18 else (26 if n <= 30 else 22)), _sgn(0xFFFFFFFF), "black",
+                         center=True, lines=2)
         try:
             big.setLetterSpacing(jfloat(-0.02))
             big.setLineSpacing(jfloat(0.0), jfloat(0.9))
         except Exception:
             pass
-        self._add(big, top=30)
+        try:
+            big.setAutoSizeTextTypeUniformWithConfiguration(18, 46, 1, 2)
+        except Exception:
+            pass
+        self._add(big, h=self.dp(self.TITLE_H), top=30)
         cover = self._cover(mo, radius=8)
         self._click(cover, self._open_player, refresh=False)
         self._add(cover, h=self.dp(84), w=self.dp(84), top=22, gravity=Gravity.CENTER_HORIZONTAL)
@@ -870,7 +876,7 @@ class WaveScreen:
         lb, _ = self._circle_button("heart" if liked else "heart_line", 48, glass,
                                     _sgn(0xFFFF4D6A) if liked else white, p.action_like)
         row.addView(lb, self._llp(self.dp(48), self.dp(48)))
-        self._add(row, top=18)
+        self._add(row, h=self.dp(48), top=18)
         self._sync_play_icon()
         self._sync_progress()
     @staticmethod
@@ -1188,7 +1194,7 @@ class WaveScreen:
             big.setLetterSpacing(jfloat(-0.02))
         except Exception:
             pass
-        self._add(big, top=30)
+        self._add(big, h=self.dp(self.TITLE_H), top=30)
         busy = p.wave_q.busy("start") or getattr(p, "_meme_on", False)
         no_src = not p.catalog.channels
         if no_src:
@@ -1375,7 +1381,7 @@ class WaveScreen:
         col.addView(self._text(one, 15, _with_alpha(0xFFFFFFFF, 0.92), "medium", center=True, lines=2), self._llp(-1, -2))
         col.addView(self._text(two, 14, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True), self._llp(-1, -2, margins=(0, self.dp(3), 0, 0)))
         row.addView(col, self._lp(-1, -2, 16, (self.dp(40), 0, self.dp(8), 0)))
-        self._add(row, h=-2, top=16 if not (sig[0] and sig[2]) else 16 + self.LOWER)
+        self._add(row, h=self.dp(self.HINT_H), top=16 if not (sig[0] and sig[2]) else 16 + self.LOWER)
     def _phrase(self, key):
         p = self.p
         if getattr(p, "_phrase_key", None) != key:
@@ -1822,6 +1828,9 @@ class WaveScreen:
         return cell, icon
     ACTIVITIES = ("workout", "focus", "road", "party", "sleep")
     LOWER = 40
+    TITLE_H = 58
+    HINT_H = 62
+    HEAD_H = (4 + 48) + (30 + TITLE_H) + (22 + 84) + (18 + 48) + (16 + LOWER + HINT_H)
 
     def open_customize(self):
         try:
