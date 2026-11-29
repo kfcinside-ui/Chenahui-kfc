@@ -746,8 +746,14 @@ class WaveScreen:
         self.sig = sig
         self._recolor(_mood_color(self.p.engine))
         head = (sig[0], sig[1], sig[2], sig[3], sig[4], sig[5], sig[9], sig[10])
-        if force or head != self._head_sig:
+        prev_head = self._head_sig
+        morphing = (not force and getattr(self, "_morph", None) is not None and prev_head is not None and head[1]
+                    and head[:1] + head[2:] == prev_head[:1] + prev_head[2:])
+        if morphing:
             self._head_sig = head
+        elif force or head != prev_head:
+            self._head_sig = head
+            self._morph = None
             self._section("head")
             self.play_icon = None
             self._cap_fill = None
@@ -757,6 +763,11 @@ class WaveScreen:
             else:
                 self._start_block()
             self._hint(sig)
+            if prev_head is not None and not (prev_head[0] and prev_head[2]) and sig[0] and sig[2]:
+                box = self.sec["head"]
+                box.setAlpha(jfloat(0.0))
+                box.setTranslationY(jfloat(float(self.dp(12))))
+                box.animate().alpha(jfloat(1.0)).translationY(jfloat(0.0)).setDuration(jlong(340)).start()
         vib = (sig[11], sig[9])
         if vib != self._vib_sig or not (self._vib_done or self._vib_building):
             self._vib_sig = vib
@@ -1180,13 +1191,15 @@ class WaveScreen:
         self._add(big, top=30)
         busy = p.wave_q.busy("start") or getattr(p, "_meme_on", False)
         no_src = not p.catalog.channels
-        fn = (lambda: p.ui_add_channel_dialog()) if no_src else (lambda: p.start_wave())
-        label = tl("Добавить канал-источник") if no_src else (tl("Настраиваю волну…") if busy else tl("Запустить волну"))
-        pill = self._text(label, 16, _sgn(0xFF0A0A10), "bold", center=True)
-        pill.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.93), self.dp(24)))
-        pill.setPadding(self.dp(28), 0, self.dp(28), 0)
-        self._click(pill, fn)
-        self._add(pill, h=self.dp(48), w=-2, top=26 + self.LOWER, gravity=Gravity.CENTER_HORIZONTAL)
+        if no_src:
+            pill = self._text(tl("Добавить канал-источник"), 16, _sgn(0xFF0A0A10), "bold", center=True)
+            pill.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.93), self.dp(24)))
+            pill.setPadding(self.dp(28), 0, self.dp(28), 0)
+            self._click(pill, lambda: p.ui_add_channel_dialog())
+            self._add(pill, h=self.dp(48), w=-2, top=26 + self.LOWER, gravity=Gravity.CENTER_HORIZONTAL)
+        else:
+            btn = self._start_button(busy)
+            self._add(btn, h=self.dp(48), w=self.dp(48) if busy else -2, top=26 + self.LOWER, gravity=Gravity.CENTER_HORIZONTAL)
         _, meta = p._current_keys()
         if meta and not no_src:
             chip = self._text(tl("По этому треку") + " · " + (meta.get("t") or ""), 13, _with_alpha(0xFFFFFFFF, 0.9), "bold", center=True)
@@ -1194,6 +1207,147 @@ class WaveScreen:
             chip.setPadding(self.dp(16), 0, self.dp(16), 0)
             self._click(chip, p.action_track_wave)
             self._add(chip, h=self.dp(34), w=-2, top=12, gravity=Gravity.CENTER_HORIZONTAL)
+    def _spinner(self):
+        from android.widget import ImageView
+        from android.graphics import Bitmap, Canvas, Paint, RectF
+        from android.animation import ObjectAnimator, ValueAnimator
+        from android.view.animation import LinearInterpolator
+        n = self.dp(22)
+        bmp = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        cv = Canvas(bmp)
+        paint = Paint(1)
+        paint.setStyle(Paint.Style.STROKE)
+        paint.setStrokeCap(Paint.Cap.ROUND)
+        w = float(self.dp(2.4))
+        paint.setStrokeWidth(jfloat(w))
+        paint.setColor(jint(_sgn(0xFF0A0A10)))
+        cv.drawArc(RectF(jfloat(w), jfloat(w), jfloat(n - w), jfloat(n - w)), jfloat(-90.0), jfloat(270.0), False, paint)
+        iv = ImageView(self.ctx)
+        iv.setScaleType(ImageView.ScaleType.CENTER)
+        iv.setImageBitmap(bmp)
+        t0 = getattr(self, "_spin_t0", None)
+        if t0 is None:
+            t0 = self._spin_t0 = time.time()
+        r0 = ((time.time() - t0) / 0.8 * 360.0) % 360.0
+        an = ObjectAnimator.ofFloat(iv, "rotation", jarray(jfloat)([r0, r0 + 360.0]))
+        an.setDuration(jlong(800))
+        an.setRepeatCount(ValueAnimator.INFINITE)
+        an.setInterpolator(LinearInterpolator())
+        an.start()
+        self.pulses.append(an)
+        return iv
+    def _start_button(self, busy):
+        from android.widget import FrameLayout
+        from android_utils import OnClickListener
+        box = FrameLayout(self.ctx)
+        box.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.93), self.dp(24)))
+        if busy:
+            box.addView(self._spinner(), self._lp(-1, -1))
+            return box
+        self._spin_t0 = None
+        label = self._text(tl("Запустить волну"), 16, _sgn(0xFF0A0A10), "bold", center=True)
+        label.setPadding(self.dp(28), 0, self.dp(28), 0)
+        box.addView(label, self._lp(-2, -1, 17))
+        if getattr(self, "_touch", None) is not None:
+            box.setOnTouchListener(self._touch)
+        box.setOnClickListener(OnClickListener(lambda v: self._launch(box, label)))
+        return box
+    def _launch(self, box, label):
+        if self._swiped or getattr(self, "_morph", None) is not None:
+            return
+        p = self.p
+        self._morph = box
+        try:
+            box.performHapticFeedback(6)
+        except Exception:
+            pass
+        try:
+            self._flash(box)
+        except Exception:
+            wlog_exc("start flash")
+        try:
+            from android.transition import TransitionManager, ChangeBounds
+            from android.view.animation import DecelerateInterpolator
+            label.animate().alpha(jfloat(0.0)).setDuration(jlong(110)).start()
+            cb = ChangeBounds()
+            cb.setDuration(jlong(320))
+            cb.setInterpolator(DecelerateInterpolator(jfloat(1.4)))
+            TransitionManager.beginDelayedTransition(self.sec["head"], cb)
+            lp = box.getLayoutParams()
+            lp.width = self.dp(48)
+            box.setLayoutParams(lp)
+            spin = self._spinner()
+            spin.setAlpha(jfloat(0.0))
+            box.addView(spin, self._lp(-1, -1))
+            spin.animate().alpha(jfloat(1.0)).setStartDelay(jlong(180)).setDuration(jlong(200)).start()
+        except Exception:
+            wlog_exc("start morph")
+        try:
+            p.start_wave()
+        except Exception:
+            wlog_exc("start wave")
+        self._morph_watch(box)
+    def _morph_watch(self, box):
+        def check():
+            if getattr(self, "_morph", None) is not box or not self.open:
+                return
+            p = self.p
+            if p.active or p.wave_q.busy("start") or getattr(p, "_meme_on", False):
+                ui(check, 1000)
+                return
+            self._morph = None
+            self.refresh(force=True)
+        ui(check, 1200)
+    def _flash(self, anchor):
+        import math as _m
+        from android.view import View
+        from android.widget import FrameLayout
+        from android.graphics.drawable import GradientDrawable
+        from android.animation import ObjectAnimator, AnimatorSet
+        from android.view.animation import DecelerateInterpolator, AccelerateInterpolator
+        root = self.root
+        a, r = jarray(jint)([0, 0]), jarray(jint)([0, 0])
+        anchor.getLocationInWindow(a)
+        root.getLocationInWindow(r)
+        cx = int(a[0]) - int(r[0]) + int(anchor.getWidth()) // 2
+        cy = int(a[1]) - int(r[1]) + int(anchor.getHeight()) // 2
+        w, h = int(root.getWidth()), int(root.getHeight())
+        rad = int(_m.hypot(max(cx, w - cx), max(cy, h - cy))) + self.dp(24)
+        col = _mix(self.color, _sgn(0xFFFFFFFF), 0.22)
+        g = GradientDrawable()
+        g.setShape(GradientDrawable.OVAL)
+        g.setGradientType(GradientDrawable.RADIAL_GRADIENT)
+        g.setGradientRadius(jfloat(float(rad)))
+        g.setColors(jarray(jint)([_with_alpha(col, 0.62), _with_alpha(col, 0.34), _with_alpha(col, 0.12), _with_alpha(col, 0.0)]))
+        v = View(self.ctx)
+        v.setBackground(g)
+        lp = FrameLayout.LayoutParams(rad * 2, rad * 2)
+        lp.gravity = 51
+        lp.leftMargin = cx - rad
+        lp.topMargin = cy - rad
+        root.addView(v, lp)
+        v.setScaleX(jfloat(0.06))
+        v.setScaleY(jfloat(0.06))
+        grow = AnimatorSet()
+        sx = ObjectAnimator.ofFloat(v, "scaleX", jarray(jfloat)([0.06, 1.0]))
+        sy = ObjectAnimator.ofFloat(v, "scaleY", jarray(jfloat)([0.06, 1.0]))
+        sx.setDuration(jlong(760))
+        sy.setDuration(jlong(760))
+        sx.setInterpolator(DecelerateInterpolator(jfloat(1.8)))
+        sy.setInterpolator(DecelerateInterpolator(jfloat(1.8)))
+        fade = ObjectAnimator.ofFloat(v, "alpha", jarray(jfloat)([1.0, 0.0]))
+        fade.setStartDelay(jlong(180))
+        fade.setDuration(jlong(820))
+        fade.setInterpolator(AccelerateInterpolator(jfloat(1.2)))
+        grow.playTogether(sx, sy, fade)
+        grow.start()
+
+        def gone():
+            try:
+                root.removeView(v)
+            except Exception:
+                pass
+        ui(gone, 1100)
     def _hint(self, sig):
         from android.widget import FrameLayout, LinearLayout, ImageView
         eng = self.p.engine
