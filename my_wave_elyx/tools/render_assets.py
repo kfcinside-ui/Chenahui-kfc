@@ -502,6 +502,60 @@ def glyph(kind, color, n=210):
     return Image.fromarray(np.dstack([np.clip(frgb, 0, 255), fa * 255]).astype(np.uint8), "RGBA")
 
 
+# ---- tintable dome: a light body the app multiplies by the vibe colour, and an untinted sheen + rim layer
+
+VIBE_TINTS = {  # vibe colour per mood (the app keeps the same table)
+    "sad": (40, 44, 210), "energetic": (236, 96, 20), "calm": (0, 150, 168), "dark": (120, 30, 170),
+    "happy": (230, 190, 20), "love": (226, 40, 96), "nostalgia": (196, 130, 60), "aggressive": (200, 16, 40),
+    "drive": (240, 70, 30), "bold": (214, 30, 150), "night": (36, 40, 140), "dreamy": (150, 110, 230),
+    "melancholy": (80, 110, 160), "workout": (120, 190, 30), "focus": (0, 160, 130), "road": (220, 150, 30),
+    "party": (230, 40, 200), "sleep": (60, 70, 150), "neutral": (92, 112, 156), "artist": (96, 52, 196),
+}
+
+
+def vibe_dome_layers(w=360, h=600):
+    """(body, sheen): the body is light grey with alpha (brightest under the top-right edge, sinking into black to
+    the left and down); the sheen is the white rim and the soft highlight, laid over the tinted body."""
+    ss = 2
+    W, H = w * ss, h * ss
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    xc, yb = W * 0.60, H * 0.36
+    ar, al, b = W * 0.34, W * 0.75, H * 0.26
+    a = np.where(xx >= xc, ar, al)
+    t = np.clip((xx - xc) / a, -1, 1)
+    top = yb - b * np.sqrt(np.clip(1 - t * t, 0, 1))
+    right = xc + ar
+    edge = np.minimum(np.clip((yy - top) / 3.0, 0, 1), np.clip((right - xx) / 3.0, 0, 1))
+    m = np.where((yy >= top) & (xx <= right), edge, 0.0)
+    lx, ly = W * 0.74, H * 0.20
+    d = np.sqrt(((xx - lx) / (W * 0.62)) ** 2 + ((yy - ly) / (H * 0.62)) ** 2)
+    light = np.clip(1.15 - d, 0, 1) ** 1.3
+    left_fade = np.clip((xx - W * 0.04) / (W * 0.52), 0, 1) ** 1.6
+    down_fade = np.clip(1.0 - (yy - H * 0.30) / (H * 0.66), 0, 1) ** 1.5
+    body_a = m * left_fade * down_fade
+    lum = np.clip(0.30 + 0.75 * light, 0, 1)
+    glow = blur(m * down_fade * left_fade, 18) * 0.35
+    ga = np.clip(glow * (1 - body_a), 0, 1)
+    fa = body_a + ga
+    fl = (lum * body_a + 0.6 * ga) / np.maximum(fa, 1e-4)
+    g = (np.clip(fl, 0, 1) * 255).astype(np.uint8)
+    body = Image.fromarray(np.dstack([g, g, g, (np.clip(fa, 0, 1) * 255).astype(np.uint8)]), "RGBA").resize((w, h), Image.LANCZOS)
+    on_curve = np.exp(-(np.abs(yy - top) / 2.2) ** 2) * (xx > W * 0.38) * (xx <= right + 1)
+    on_side = np.exp(-(np.abs(xx - right) / 2.2) ** 2) * (yy > yb - 2)
+    rim = np.maximum(on_curve * np.clip((xx - W * 0.38) / (W * 0.25), 0, 1), on_side * np.clip(1 - (yy - yb) / (H * 0.10), 0, 1))
+    hot = np.clip(light - 0.85, 0, 1) * 1.6 * m
+    sa = np.clip(rim * 0.6 * down_fade + hot * 0.35, 0, 1)
+    sheen = Image.fromarray(np.dstack([np.full((H, W), 255, np.uint8)] * 3 + [(sa * 255).astype(np.uint8)]), "RGBA").resize((w, h), Image.LANCZOS)
+    return body, sheen
+
+
+def multiply(img, rgb):
+    """What the app's multiply colour filter does, for mockups."""
+    arr = np.asarray(img, dtype=np.float32).copy()
+    arr[..., :3] = arr[..., :3] * (np.array(rgb, np.float32) / 255.0)
+    return Image.fromarray(arr.astype(np.uint8), "RGBA")
+
+
 def save(img, name, webp=False):
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, name)
