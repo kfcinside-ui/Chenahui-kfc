@@ -123,6 +123,9 @@ class MyWavePlugin(BasePlugin):
         self._stop_ev = threading.Event()
         self._ticker = threading.Thread(target=self._tick_loop, name="MyWave-tick", daemon=True)
         self._ticker.start()
+        preload_assets(WAVE_ASSETS)
+        self._fg = True
+        ui(self._tab_watch_start, 1200)
         wlog("загружен, треков в каталоге: %d, каналов: %d" % (len(self.catalog.items), len(self.catalog.channels)))
         if not self.get_setting("setup_shown", False):
             self._onboard_tries = 0
@@ -253,6 +256,7 @@ class MyWavePlugin(BasePlugin):
         b.set_neutral_button(tl("Закрыть"), lambda bld, w: bld.dismiss())
         b.show()
     def on_plugin_unload(self):
+        self._tab_watch_stop()
         try:
             scr = getattr(self, "_screen", None)
             if scr is not None and scr.is_open():
@@ -281,8 +285,15 @@ class MyWavePlugin(BasePlugin):
             if AppEvent is None:
                 return
             if event_type in (AppEvent.PAUSE, AppEvent.STOP):
+                self._fg = False
+                ui(self._tab_watch_stop)
                 threading.Thread(target=self._flush, name="MyWave-flush", daemon=True).start()
-            elif event_type == AppEvent.RESUME:
+            elif event_type in (AppEvent.RESUME, getattr(AppEvent, "START", None)):
+                self._fg = True
+                for delay in (0, 300, 1200):
+                    ui(self._tab_check, delay)
+                ui(self._tab_watch_start, 1500)
+                preload_assets(WAVE_ASSETS)
                 if self.get_setting("lfm_pending_token", ""):
                     self.net_q.submit("lfm_session", self._lfm_finish_bg)
         except Exception:
@@ -388,7 +399,7 @@ class MyWavePlugin(BasePlugin):
             except Exception as e:
                 self.hook_status["Свайп через волну"] = tl("нет (%s)") % e
         # the bar is usually on screen already when the plugin loads: look for it a few times
-        for delay in (500, 1500, 4000, 9000):
+        for delay in (0, 200, 500, 1000, 2000, 4000, 9000):
             ui(self._tab_attach_current, delay)
         return res
     def _tab_note(self, text):
@@ -491,10 +502,12 @@ class MyWavePlugin(BasePlugin):
         tab = tab_cls.createMainTab(bar.getContext(), provider, icon, label_res)
         tab.setText(tl("Волна"))
         plugin = self
-        class _Click(dynamic_proxy(jclass("android.view.View$OnClickListener"))):
-            def onClick(self, v):
-                ui(plugin.ui_wave_screen)
-        tab.setOnClickListener(_Click())
+        if getattr(self, "_tab_click", None) is None:
+            class _Click(dynamic_proxy(jclass("android.view.View$OnClickListener"))):
+                def onClick(self, v):
+                    ui(plugin.ui_wave_screen)
+            self._tab_click = _Click()
+        tab.setOnClickListener(self._tab_click)
         class _OtherTab(dynamic_proxy(jclass("android.view.View$OnTouchListener"))):
             def onTouch(self, v, event):
                 try:
@@ -516,14 +529,67 @@ class MyWavePlugin(BasePlugin):
                     pass
         index = int(bar.indexOfChild(first)) + 1
         bar.addView(tab, index)
+        self._tab_bind(bar, tab)
+        self._tabs.append((bar, tab))
+        self._tab_note("ok (%s)" % str(bar.getClass().getSimpleName()))
+    def _tab_bind(self, bar, tab):
+        """Our click handler and «ignore this tab» on the bar, set again after the app comes back (the bar may have
+        re-bound its tabs meanwhile)."""
+        if getattr(self, "_tab_click", None) is not None:
+            try:
+                tab.setOnClickListener(self._tab_click)
+            except Exception:
+                wlog_exc("tab bind")
         for call in (lambda: bar.addTabToIgnoreClick(tab), lambda: bar.setViewVisible(tab, True, False),
                      lambda: bar.requestLayout()):
             try:
                 call()
             except Exception:
                 pass
-        self._tabs.append((bar, tab))
-        self._tab_note("ok (%s)" % str(bar.getClass().getSimpleName()))
+    def _tab_check(self):
+        """The tab is in a bar that is on screen and clickable; otherwise it is attached again. A wave screen left
+        behind by a re-created window is forgotten, so the next tap opens a new one."""
+        if not self.get_setting("main_tab", True):
+            return
+        try:
+            scr = getattr(self, "_screen", None)
+            if scr is not None and scr.is_open() and not scr.alive():
+                scr.drop()
+                self._screen = None
+            live = [(b, t) for b, t in getattr(self, "_tabs", []) if t.getParent() is not None and bool(b.isAttachedToWindow())]
+            if live:
+                for b, t in live:
+                    self._tab_bind(b, t)
+                return
+            self._tab_attach_current()
+        except Exception:
+            wlog_exc("tab check")
+    def _tab_watch_start(self):
+        """While the app is in front: a cheap look every 3 s that the tab is still there."""
+        self._tab_watch_stop()
+        if not getattr(self, "_fg", True) or not self.get_setting("main_tab", True):
+            return
+        from android.os import Handler, Looper
+        from android_utils import R as JRunnable
+        self._tw_handler = Handler(Looper.getMainLooper())
+        def tick():
+            if not getattr(self, "_fg", True):
+                return
+            self._tab_check()
+            try:
+                self._tw_handler.postDelayed(self._tw_runner, jlong(3000))
+            except Exception:
+                pass
+        self._tw_runner = JRunnable(tick)
+        self._tw_handler.postDelayed(self._tw_runner, jlong(3000))
+    def _tab_watch_stop(self):
+        try:
+            h, r = getattr(self, "_tw_handler", None), getattr(self, "_tw_runner", None)
+            if h is not None and r is not None:
+                h.removeCallbacks(r)
+        except Exception:
+            pass
+        self._tw_runner = None
     def _tab_detach_all(self):
         for bar, tab in list(getattr(self, "_tabs", [])):
             try:
@@ -1754,7 +1820,10 @@ class MyWavePlugin(BasePlugin):
                 return
             scr = getattr(self, "_screen", None)
             if scr is not None and scr.is_open():
-                return
+                if scr.alive():
+                    return
+                scr.drop()
+                self._screen = None
             cur = int(vp.getCurrentPosition())
             if cur not in (0, 1) or (cur == 0 and pos <= 0.002) or (cur == 1 and pos >= 0.998):
                 return
@@ -1766,7 +1835,13 @@ class MyWavePlugin(BasePlugin):
             if host is None:
                 return
             scr = WaveScreen(self, host, pair[0], pair[1])
-            scr.show(follow=True)
+            try:
+                scr.show(follow=True)
+            except Exception as e:
+                wlog_exc("wave screen swipe")
+                scr.drop()
+                self.hook_status["Экран волны"] = tl("ошибка: %s") % ("%s: %s" % (type(e).__name__, e))
+                return
             self._screen = scr
             sess = self._swipe_sess = {"from": cur, "screen": scr, "w": float(host.getWidth() or 1)}
         scr = sess["screen"]
@@ -1797,22 +1872,35 @@ class MyWavePlugin(BasePlugin):
         """The «Волна» tab: the full-screen wave, under the app's bottom tabs; a second tap closes it."""
         scr = getattr(self, "_screen", None)
         if scr is not None and scr.is_open():
-            scr.close()
-            return
-        pair = next(((b, t) for b, t in getattr(self, "_tabs", []) if t.getParent() is not None), None)
+            if scr.alive():
+                scr.close()
+                return
+            scr.drop()          # left behind by a re-created window: forget it and open a new one
+        self._screen = None
+        pair = next(((b, t) for b, t in getattr(self, "_tabs", []) if t.getParent() is not None and bool(b.isAttachedToWindow())), None)
         host = None
         if pair is not None:
             wrapper = pair[0].getParent()
             host = wrapper.getParent() if wrapper is not None else None
         if host is None:
+            self.hook_status["Экран волны"] = tl("панель вкладок не на экране — открыта панель")
             self.ui_wave_panel()
             return
+        t0 = time.time()
         try:
             self._screen = WaveScreen(self, host, pair[0], pair[1])
             self._screen.show()
-        except Exception:
+            self.hook_status["Экран волны"] = "ok, %d ms" % int((time.time() - t0) * 1000)
+        except Exception as e:
             wlog_exc("wave screen")
+            try:
+                if self._screen is not None:
+                    self._screen.drop()
+            except Exception:
+                pass
             self._screen = None
+            self.hook_status["Экран волны"] = tl("ошибка: %s") % ("%s: %s" % (type(e).__name__, e))
+            toast_err(tl("Экран волны не открылся: %s") % e)
             self.ui_wave_panel()
     def ui_wave_panel(self, *args):
         act = self._activity()

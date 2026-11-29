@@ -42,7 +42,7 @@ from org.telegram.messenger import (
 
 
 
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -679,7 +679,9 @@ def classify_outcome(reason, progress, listened, threshold):
 
 
 # ---------------------------------------------------------------- files shipped in the archive (assets/)
-EN.update({"Ассеты": "Assets", "нет: %s": "no: %s"})
+EN.update({"Ассеты": "Assets", "нет: %s": "no: %s", "Экран волны": "Wave screen",
+           "Экран волны не открылся: %s": "The wave screen did not open: %s",
+           "панель вкладок не на экране — открыта панель": "the tab bar is not on screen, the panel was opened"})
 
 
 def elyx_asset(name):
@@ -723,6 +725,20 @@ def asset_bitmap(name):
 
 
 _ASSET_BITMAPS = {}
+
+
+def preload_assets(names):
+    """Decodes the pictures in the background, so the wave screen opens without waiting for them."""
+    todo = [n for n in names if n not in _ASSET_BITMAPS]
+    if not todo:
+        return
+
+    def run():
+        t0 = time.time()
+        for n in todo:
+            asset_bitmap(n)
+        wlog("картинки готовы: %d за %d мс" % (len(todo), int((time.time() - t0) * 1000)), debug=True)
+    threading.Thread(target=run, name="MyWave-assets", daemon=True).start()
 
 
 def asset_check():
@@ -867,4 +883,5 @@ __all__ = [
     'asset_bitmap',
     '_ASSET_BITMAPS',
     'asset_check',
+    'preload_assets',
 ]

@@ -348,61 +348,6 @@ def supersampled_rect(w, h, r, ss=3):
     return big.resize((w, h), Image.LANCZOS)
 
 
-def start_parts(n=396):
-    """«Запустить волну» in three layers that the app stacks inside a circle: a dark glass disc, a strip of light
-    waves two discs wide (it slides sideways in a loop, so every wave repeats exactly once per disc width) and a
-    vignette that thins the waves out towards the rim."""
-    ss = 2
-    S = n * ss
-    disc = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    m = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(m).ellipse((0, 0, S - 1, S - 1), fill=255)
-    yy = np.mgrid[0:S, 0:S][0].astype(np.float32) / S
-    rgb = np.empty((S, S, 3), np.float32)
-    top, bottom = np.array([44, 48, 64], np.float32), np.array([16, 17, 24], np.float32)
-    rgb[:] = top * (1 - yy[..., None]) + bottom * yy[..., None]
-    disc = Image.fromarray(np.dstack([rgb.astype(np.uint8), np.asarray(m)]), "RGBA")
-    hi = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(hi).ellipse((S * 0.18, S * 0.04, S * 0.82, S * 0.40), fill=40)
-    hi = hi.filter(ImageFilter.GaussianBlur(S * 0.06))
-    white = Image.new("RGBA", (S, S), (255, 255, 255, 0))
-    white.putalpha(Image.fromarray(np.minimum(np.asarray(hi), np.asarray(m))))
-    disc.alpha_composite(white)
-    disc = disc.resize((n, n), Image.LANCZOS)
-
-    # each wave is a function graph, so the distance to it is |y - f(x)| / sqrt(1 + f'(x)^2): smooth edges, no
-    # line-drawing artefacts
-    yy2, xx2 = np.mgrid[0:n, 0:2 * n].astype(np.float32)
-    acc = np.zeros((n, 2 * n, 4), np.float32)
-    for amp, cyc, col, wid, ph in ((0.15, 1, (255, 255, 255, 1.0), 0.026, 0.0), (0.11, 2, (150, 200, 255, 0.8), 0.020, 1.3),
-                                   (0.08, 3, (255, 160, 220, 0.7), 0.016, 2.6)):
-        k = 2 * math.pi * cyc / n
-        f = n * 0.5 + n * amp * np.sin(xx2 * k + ph)
-        df = n * amp * k * np.cos(xx2 * k + ph)
-        dist = np.abs(yy2 - f) / np.sqrt(1 + df * df)
-        core = np.clip(1.0 - (dist - n * wid / 2) / 1.2, 0, 1)
-        glow = np.exp(-(dist / (n * 0.035)) ** 2) * 0.55
-        a_ = np.clip(core + glow * (1 - core), 0, 1) * col[3]
-        rgb = np.array(col[:3], np.float32)
-        acc[..., :3] = acc[..., :3] * (1 - a_[..., None]) + rgb * a_[..., None]
-        acc[..., 3] = acc[..., 3] + a_ * (1 - acc[..., 3])
-    strip = Image.fromarray(np.dstack([np.clip(acc[..., :3], 0, 255), acc[..., 3:] * 255]).astype(np.uint8), "RGBA")
-
-    rr = np.hypot(*(np.mgrid[0:S, 0:S].astype(np.float32) / S - 0.5)) / 0.5
-    va = np.clip((rr - 0.55) / 0.35, 0, 1) ** 1.4
-    vig = np.empty((S, S, 4), np.uint8)
-    vig[..., 0], vig[..., 1], vig[..., 2] = 20, 22, 30
-    vig[..., 3] = (np.minimum(va, 1.0) * np.asarray(m) / 255.0 * 255).astype(np.uint8)
-    vig = Image.fromarray(vig, "RGBA")
-    rim = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(rim).ellipse((1, 1, S - 2, S - 2), outline=80, width=int(S * 0.008))
-    rw = Image.new("RGBA", (S, S), (255, 255, 255, 0))
-    rw.putalpha(rim)
-    vig.alpha_composite(rw)
-    vig = vig.resize((n, n), Image.LANCZOS)
-    return disc, strip, vig
-
-
 def save(img, name, webp=False):
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(OUT, name)
@@ -422,10 +367,6 @@ def main():
     save(sparkle(), "spark.png")
     save(bubble(), "bubble.png")
     save(deep_plate(), "plate_deep.png")
-    disc, strip, vig = start_parts()
-    save(disc, "start_disc.png")
-    save(strip, "start_waves.png")
-    save(vig, "start_vignette.png")
     total = sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT))
     print("assets in %s: %d files, %.0f KB" % (OUT, len(os.listdir(OUT)), total / 1024.0))
 

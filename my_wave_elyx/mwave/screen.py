@@ -62,6 +62,12 @@ WAVE_KEYS = {"Любое": "any", "Грустное": "sad", "Бодрое": "en
 def wave_asset(name):
     """A picture of the new wave screen from the archive (assets/wave/), or None: then the old drawing is used."""
     return asset_bitmap("wave/" + name)
+WAVE_ASSETS = ["wave/" + n for n in (
+    "bg_smoke_a.webp", "bg_smoke_b.webp", "spark.png", "bubble.png", "plate_deep.png",
+    "dome_any.png", "dome_sad.png", "dome_energetic.png", "dome_calm.png", "dome_dark.png",
+    "icon_any.png", "icon_sad.png", "icon_energetic.png", "icon_calm.png", "icon_dark.png")]
+# The spark row's phrases: a new one with every new track. Empty: the row shows the mood and what it means.
+PHRASES = []
 MOOD_COLORS = {None: 0xFFB9BECB, "Грустное": 0xFF4A5CFF, "Бодрое": 0xFFFF7A1A, "Спокойное": 0xFF14BEC8, "Мрачное": 0xFF8A2EC0}
 SCREEN_BG = 0xFF06060A
 ABYSS_INK, ABYSS_HI, ABYSS_DIM = 0xFF4E9CCB, 0xFF7DBDE3, 0xFF56778C
@@ -519,6 +525,37 @@ class WaveScreen:
     # ---- lifecycle
     def is_open(self):
         return self.open
+    def alive(self):
+        """The screen is really on the window (a re-created window leaves the old one detached)."""
+        try:
+            return self.root is not None and self.root.getParent() is not None and bool(self.root.isAttachedToWindow())
+        except Exception:
+            return False
+    def drop(self):
+        """Forgets a screen that is broken or left behind: no animations, no view, not open."""
+        self.open = False
+        for fn in (self._stop_tick, self._stop_background, self._stop_pulses):
+            try:
+                fn()
+            except Exception:
+                pass
+        try:
+            if self.root is not None and self.root.getParent() is not None:
+                self.root.getParent().removeView(self.root)
+        except Exception:
+            pass
+    def _bottom_pad(self):
+        """Room under the content for the app's bottom tabs: from the top of the tab bar to the bottom of the screen."""
+        try:
+            a, b = jarray(jint)([0, 0]), jarray(jint)([0, 0])
+            self.bar.getLocationOnScreen(a)
+            self.host.getLocationOnScreen(b)
+            top, h = int(a[1]) - int(b[1]), int(self.host.getHeight())
+            if h > 0 and 0 < top < h:
+                return h - top + self.dp(10)
+        except Exception:
+            pass
+        return self.dp(96)
     def show(self, follow=False):
         """follow=True: opened by a swipe between the bottom pages; the caller moves it with the finger."""
         from android.widget import FrameLayout, ScrollView, LinearLayout
@@ -531,9 +568,10 @@ class WaveScreen:
         scroll = ScrollView(self.ctx)
         scroll.setVerticalScrollBarEnabled(False)
         scroll.setOverScrollMode(2)
+        scroll.setFillViewport(True)       # short content is stretched, so the streak plate sits at the very bottom
         content = LinearLayout(self.ctx)
         content.setOrientation(1)
-        content.setPadding(self.dp(20), int(AndroidUtilities.statusBarHeight) + self.dp(8), self.dp(20), self.dp(110))
+        content.setPadding(self.dp(20), int(AndroidUtilities.statusBarHeight) + self.dp(8), self.dp(20), self._bottom_pad())
         scroll.addView(content, self._lp(-1, -2))
         root.addView(scroll, self._lp(-1, -1))
         self._make_touch()
@@ -666,6 +704,8 @@ class WaveScreen:
             self._start_block()
         self._hint(sig)
         self._moods()
+        from android.view import View
+        self.content.addView(View(self.ctx), self._llp(-1, 0, 1.0))     # pushes the streak plate to the bottom
         if sig[8] >= 0:
             self._streak(old[8] if old is not None else None)
     def _sync_play_icon(self):
@@ -899,7 +939,7 @@ class WaveScreen:
             mc.pauseMessage(mo)
         ui(self._sync_play_icon, 150)
     def _start_block(self):
-        """Wave off: «Моя волна» huge, a glass disc with light waves running through it and a white capsule."""
+        """Wave off: «Моя волна» huge and a white capsule under it."""
         from android.view import Gravity
         p = self.p
         big = self._text(tl("Моя волна"), 46, _sgn(0xFFFFFFFF), "black", center=True)
@@ -911,55 +951,19 @@ class WaveScreen:
         busy = p.wave_q.busy("start")
         no_src = not p.catalog.channels
         fn = (lambda: p.ui_add_channel_dialog()) if no_src else (lambda: p.start_wave())
-        box, size = self._start_button(fn)
-        self._add(box, h=self.dp(size), w=self.dp(size), top=12, gravity=Gravity.CENTER_HORIZONTAL)
         label = tl("Добавить канал-источник") if no_src else (tl("Настраиваю волну…") if busy else tl("Запустить волну"))
         pill = self._text(label, 16, _sgn(0xFF0A0A10), "bold", center=True)
-        pill.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.93), self.dp(22)))
-        pill.setPadding(self.dp(24), 0, self.dp(24), 0)
+        pill.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.93), self.dp(24)))
+        pill.setPadding(self.dp(28), 0, self.dp(28), 0)
         self._click(pill, fn)
-        self._add(pill, h=self.dp(44), w=-2, top=12, gravity=Gravity.CENTER_HORIZONTAL)
+        self._add(pill, h=self.dp(48), w=-2, top=26, gravity=Gravity.CENTER_HORIZONTAL)
         _, meta = p._current_keys()
         if meta and not no_src:
             chip = self._text(tl("По этому треку") + " · " + (meta.get("t") or ""), 13, _with_alpha(0xFFFFFFFF, 0.9), "bold", center=True)
             chip.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.10), self.dp(17)))
             chip.setPadding(self.dp(16), 0, self.dp(16), 0)
             self._click(chip, p.action_track_wave)
-            self._add(chip, h=self.dp(34), w=-2, top=10, gravity=Gravity.CENTER_HORIZONTAL)
-    def _start_button(self, fn):
-        """(view, size in dp): the glass disc whose wave strip slides in a loop, or the old white play button."""
-        from android.widget import FrameLayout, ImageView
-        from android.animation import ObjectAnimator, ValueAnimator
-        from android.view.animation import LinearInterpolator
-        disc, waves, vig = wave_asset("start_disc.png"), wave_asset("start_waves.png"), wave_asset("start_vignette.png")
-        box = FrameLayout(self.ctx)
-        if disc is None or waves is None or vig is None:
-            halo = FrameLayout(self.ctx)
-            halo.setBackground(self._round(_with_alpha(self.color, 0.28), 0, oval=True))
-            box.addView(halo, self._lp(self.dp(132), self.dp(132), 17))
-            btn, _ = self._circle_button("play", 104, _sgn(0xFFFFFFFF), _sgn(0xFF06060A), fn)
-            box.addView(btn, self._lp(self.dp(104), self.dp(104), 17))
-            self._pulse(halo)
-            return box, 150
-        size = self.dp(132)
-        box.setBackground(self._round(_sgn(0xFF16171F), 0, oval=True))
-        box.setClipToOutline(True)
-        strip = None
-        for bmp, w in ((disc, size), (waves, size * 2), (vig, size)):
-            iv = ImageView(self.ctx)
-            iv.setScaleType(ImageView.ScaleType.FIT_XY)
-            iv.setImageBitmap(bmp)
-            box.addView(iv, self._lp(w, size, 51))
-            if bmp is waves:
-                strip = iv
-        an = ObjectAnimator.ofFloat(strip, "translationX", jarray(jfloat)([0.0, -float(size)]))
-        an.setDuration(jlong(2600))
-        an.setRepeatCount(ValueAnimator.INFINITE)
-        an.setInterpolator(LinearInterpolator())
-        an.start()
-        self.pulses.append(an)
-        self._click(box, fn)
-        return box, 132
+            self._add(chip, h=self.dp(34), w=-2, top=12, gravity=Gravity.CENTER_HORIZONTAL)
     def _hint(self, sig):
         """The spark row under the controls: the mood and what it means, or what to do next."""
         from android.widget import FrameLayout, LinearLayout, ImageView
@@ -968,7 +972,11 @@ class WaveScreen:
             one, two = tl("Нет каналов-источников"), tl("Добавьте канал — волна возьмёт треки оттуда")
         elif sig[0] and sig[2]:
             name = MOODS[eng.mood()][0] if eng.mood() is not None else MOOD_ANY
-            one, two = "%s · %s" % (tl(name), tl(self.MOOD_HINTS.get(name, ""))), tl("Настроение волны — листайте ниже")
+            mood_line = "%s · %s" % (tl(name), tl(self.MOOD_HINTS.get(name, "")))
+            if PHRASES:
+                one, two = self._phrase((sig[2], sig[3])), mood_line
+            else:
+                one, two = mood_line, tl("Настроение волны — листайте ниже")
         else:
             one, two = tl("Выберите настроение"), tl("Волна подстроится под него")
         row = FrameLayout(self.ctx)
@@ -981,10 +989,18 @@ class WaveScreen:
         col = LinearLayout(self.ctx)
         col.setOrientation(1)
         col.setGravity(1)
-        col.addView(self._text(one, 15, _with_alpha(0xFFFFFFFF, 0.92), "medium", center=True), self._llp(-1, -2))
+        col.addView(self._text(one, 15, _with_alpha(0xFFFFFFFF, 0.92), "medium", center=True, lines=2), self._llp(-1, -2))
         col.addView(self._text(two, 14, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True), self._llp(-1, -2, margins=(0, self.dp(3), 0, 0)))
         row.addView(col, self._lp(-1, -2, 16, (self.dp(40), 0, self.dp(8), 0)))
-        self._add(row, h=self.dp(56), top=16)
+        self._add(row, h=-2, top=16)
+    def _phrase(self, key):
+        """The next phrase whenever the track changes; the counter lives in the plugin, so it keeps going between
+        openings of the screen."""
+        p = self.p
+        if getattr(p, "_phrase_key", None) != key:
+            p._phrase_key = key
+            p._phrase_i = (getattr(p, "_phrase_i", -1) + 1) % len(PHRASES)
+        return tl(PHRASES[getattr(p, "_phrase_i", 0) % len(PHRASES)])
     def _pulse(self, view):
         from android.animation import ObjectAnimator, ValueAnimator
         from android.view.animation import AccelerateDecelerateInterpolator
@@ -1489,4 +1505,8 @@ __all__ = [
     '_mix',
     '_mood_color',
     'WaveScreen',
+    'WAVE_KEYS',
+    'wave_asset',
+    'WAVE_ASSETS',
+    'PHRASES',
 ]
