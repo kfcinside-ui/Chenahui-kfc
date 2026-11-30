@@ -720,6 +720,7 @@ class WaveScreen:
             self._vibes()
         else:
             self._vibes_select(sig[10], restart=reopen)
+        self._vibe_label_set(sig[10])
         drop = self.dp(self.LOWER) if sig[8] < 0 else 0
         if drop != getattr(self, "_vib_drop", None):
             self._vib_drop = drop
@@ -1241,13 +1242,8 @@ class WaveScreen:
         if not self.p.catalog.channels:
             one, two = tl("Нет каналов-источников"), tl("Добавьте канал — волна возьмёт треки оттуда")
         elif sig[0] and sig[2]:
-            v = vibe_parse(sig[10])
-            vibe_line = vibe_name(v, self.p._vibe_artist_name(v)) if sig[10] else tl("Моя волна")
             fact = self._fact_now(sig[2], sig[3]) if sig[12] else None
-            if fact is not None:
-                one, two = fact_teaser(fact[0]), vibe_line
-            else:
-                one, two = vibe_line, tl("Вайб волны — листайте ниже")
+            one, two = (fact_teaser(fact[0], 105), None) if fact is not None else (None, None)
         else:
             one, two = tl("Выберите вайб ниже"), tl("Волна сразу начнёт его играть")
         row = FrameLayout(self.ctx)
@@ -1260,8 +1256,10 @@ class WaveScreen:
         col = LinearLayout(self.ctx)
         col.setOrientation(1)
         col.setGravity(1)
-        col.addView(self._text(one, 15, _with_alpha(0xFFFFFFFF, 0.92), "medium", center=True, lines=2), self._llp(-1, -2))
-        col.addView(self._text(two, 14, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True), self._llp(-1, -2, margins=(0, self.dp(3), 0, 0)))
+        if one:
+            col.addView(self._text(one, 15, _with_alpha(0xFFFFFFFF, 0.92), "medium", center=True, lines=3 if two is None else 2), self._llp(-1, -2))
+        if two:
+            col.addView(self._text(two, 14, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True), self._llp(-1, -2, margins=(0, self.dp(3), 0, 0)))
         row.addView(col, self._lp(-1, -2, 16, (self.dp(40), 0, self.dp(8), 0)))
         if fact is not None:
             self._click(row, lambda: self._open_fact(sig[2]), refresh=False)
@@ -1605,6 +1603,48 @@ class WaveScreen:
                 ui(self.refresh, 150)
             self._vib_click = OnClickListener(handler)
         return self._vib_click
+    def _vibe_label_make(self):
+        lab = self._text("", 19, _sgn(0xFFFFFFFF), "medium", center=True, lines=2)
+        face = display_font(self.ctx)
+        if face is not None:
+            lab.setTypeface(face)
+        try:
+            lab.setLetterSpacing(jfloat(0.01))
+        except Exception:
+            pass
+        lab.setPadding(self.dp(8), self.dp(4), self.dp(8), self.dp(8))
+        self._target.addView(lab, self._llp(-1, -2))
+        self._vib_label, self._vib_label_id = lab, None
+    def _vibe_label_text(self, vid):
+        if not vid:
+            return tl("Моя волна"), VIBE_TINTS["neutral"]
+        v = vibe_parse(vid)
+        return vibe_name(v, self.p._vibe_artist_name(v)), vibe_tint(v)
+    def _vibe_label_set(self, vid):
+        lab = getattr(self, "_vib_label", None)
+        if lab is None or vid == self._vib_label_id:
+            return
+        first = self._vib_label_id is None
+        self._vib_label_id = vid
+        text, tint = self._vibe_label_text(vid)
+        glow = _with_alpha(_mix(tint, _sgn(0xFFFFFFFF), 0.15), 0.9)
+
+        def put():
+            lab.setText(text)
+            lab.setShadowLayer(jfloat(float(self.dp(14))), jfloat(0.0), jfloat(0.0), jint(glow))
+        if first:
+            put()
+            return
+        shift = float(self.dp(10))
+        lab.animate().alpha(jfloat(0.0)).translationY(jfloat(shift)).setDuration(jlong(140)).start()
+
+        def swap():
+            if self._vib_label is not lab:
+                return
+            put()
+            lab.setTranslationY(jfloat(-shift))
+            lab.animate().alpha(jfloat(1.0)).translationY(jfloat(0.0)).setDuration(jlong(240)).start()
+        ui(swap, 150)
     def _vibe_pop(self, cell, it):
         from android.animation import ObjectAnimator, AnimatorSet
         from android.view.animation import DecelerateInterpolator, OvershootInterpolator
@@ -1673,6 +1713,7 @@ class WaveScreen:
             except Exception:
                 pass
     def _vibes(self):
+        self._vib_label = None
         body, sheen = wave_asset("vdome_body.png"), wave_asset("vdome_sheen.png")
         if body is None or sheen is None:
             self._vib_done = True
@@ -1688,6 +1729,7 @@ class WaveScreen:
         cur = str(p.get_setting("vibe", "") or "")
         sel = next((i for i, it in enumerate(items) if it["id"] == cur and not it.get("customize")), 0)
         self._vib_items, self._vib_sel, self._vib_cells, self._vib_floats, self._vib_keep = items, sel, [], [], []
+        self._vib_label = None
         self._vib_done = False
         self._vib_building = True
         self._vib_want = None
@@ -1710,6 +1752,7 @@ class WaveScreen:
         row.setClipChildren(False)
         hs.addView(row)
         self._target.addView(hs, self._llp(-1, self.dp(232) + self.dp(50), margins=(-self.dp(20), self.dp(6), -self.dp(20), 0)))
+        self._vibe_label_make()
         base = pad * cell_w
         lo = base - screen_w // 2
         handler = Handler(Looper.getMainLooper())
@@ -2239,6 +2282,21 @@ def meme_ready():
         return False
 
 
+_TYPEFACES = {}
+
+
+def display_font(ctx):
+    if "display" not in _TYPEFACES:
+        face = None
+        try:
+            from android.graphics import Typeface
+            face = Typeface.createFromFile(_asset_path("fonts/unbounded.ttf", ctx))
+        except Exception:
+            wlog_exc("font")
+        _TYPEFACES["display"] = face
+    return _TYPEFACES["display"]
+
+
 def _asset_path(name, act):
     path, data = elyx_asset(name)
     if path:
@@ -2337,6 +2395,7 @@ def play_meme(act, done):
 
 
 __all__ = [
+    'display_font',
     'meme_ready',
     'play_meme',
     'MOOD_COLORS',
