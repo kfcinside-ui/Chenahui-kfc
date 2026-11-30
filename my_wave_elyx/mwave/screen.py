@@ -660,7 +660,8 @@ class WaveScreen:
         vibes = getattr(p, "vibes", None)
         return (bool(p.active), bool(p.wave_q.busy("start")) or bool(getattr(p, "_meme_on", False)), (meta or {}).get("a"), (meta or {}).get("t"), liked,
                 eng.mood(), eng.character(), bool(eng.warm()), n, len(p.catalog.channels),
-                str(p.get_setting("vibe", "") or ""), vibes.version if vibes is not None else 0)
+                str(p.get_setting("vibe", "") or ""), vibes.version if vibes is not None else 0,
+                bool(p.get_setting("fun_facts", True)))
     def _stop_pulses(self, name=None):
         for key in ([name] if name else list(self._pulse_lists)):
             for an in self._pulse_lists.get(key, []):
@@ -689,7 +690,7 @@ class WaveScreen:
         old = self.sig
         self.sig = sig
         self._recolor(_mood_color(self.p.engine))
-        head = (sig[0], sig[1], sig[2], sig[3], sig[4], sig[5], sig[9], sig[10])
+        head = (sig[0], sig[1], sig[2], sig[3], sig[4], sig[5], sig[9], sig[10], sig[12])
         prev_head = self._head_sig
         morphing = (not force and getattr(self, "_morph", None) is not None and prev_head is not None and head[1]
                     and head[:1] + head[2:] == prev_head[:1] + prev_head[2:])
@@ -1183,7 +1184,7 @@ class WaveScreen:
             self._morph = None
             self.refresh(force=True)
         ui(check, 1200)
-    def _flash(self, anchor):
+    def _flash(self, anchor, color=None, radius=None, grow_ms=760, fade_ms=820, peak=0.62):
         import math as _m
         from android.view import View
         from android.widget import FrameLayout
@@ -1197,13 +1198,13 @@ class WaveScreen:
         cx = int(a[0]) - int(r[0]) + int(anchor.getWidth()) // 2
         cy = int(a[1]) - int(r[1]) + int(anchor.getHeight()) // 2
         w, h = int(root.getWidth()), int(root.getHeight())
-        rad = int(_m.hypot(max(cx, w - cx), max(cy, h - cy))) + self.dp(24)
-        col = _mix(self.color, _sgn(0xFFFFFFFF), 0.22)
+        rad = radius or (int(_m.hypot(max(cx, w - cx), max(cy, h - cy))) + self.dp(24))
+        col = _mix(self.color if color is None else color, _sgn(0xFFFFFFFF), 0.22)
         g = GradientDrawable()
         g.setShape(GradientDrawable.OVAL)
         g.setGradientType(GradientDrawable.RADIAL_GRADIENT)
         g.setGradientRadius(jfloat(float(rad)))
-        g.setColors(jarray(jint)([_with_alpha(col, 0.62), _with_alpha(col, 0.34), _with_alpha(col, 0.12), _with_alpha(col, 0.0)]))
+        g.setColors(jarray(jint)([_with_alpha(col, peak), _with_alpha(col, peak * 0.55), _with_alpha(col, peak * 0.2), _with_alpha(col, 0.0)]))
         v = View(self.ctx)
         v.setBackground(g)
         lp = FrameLayout.LayoutParams(rad * 2, rad * 2)
@@ -1216,13 +1217,13 @@ class WaveScreen:
         grow = AnimatorSet()
         sx = ObjectAnimator.ofFloat(v, "scaleX", jarray(jfloat)([0.06, 1.0]))
         sy = ObjectAnimator.ofFloat(v, "scaleY", jarray(jfloat)([0.06, 1.0]))
-        sx.setDuration(jlong(760))
-        sy.setDuration(jlong(760))
+        sx.setDuration(jlong(grow_ms))
+        sy.setDuration(jlong(grow_ms))
         sx.setInterpolator(DecelerateInterpolator(jfloat(1.8)))
         sy.setInterpolator(DecelerateInterpolator(jfloat(1.8)))
         fade = ObjectAnimator.ofFloat(v, "alpha", jarray(jfloat)([1.0, 0.0]))
         fade.setStartDelay(jlong(180))
-        fade.setDuration(jlong(820))
+        fade.setDuration(jlong(fade_ms))
         fade.setInterpolator(AccelerateInterpolator(jfloat(1.2)))
         grow.playTogether(sx, sy, fade)
         grow.start()
@@ -1232,16 +1233,17 @@ class WaveScreen:
                 root.removeView(v)
             except Exception:
                 pass
-        ui(gone, 1100)
+        ui(gone, 180 + fade_ms + 100)
     def _hint(self, sig):
         from android.widget import FrameLayout, LinearLayout, ImageView
         eng = self.p.engine
+        fact = None
         if not self.p.catalog.channels:
             one, two = tl("Нет каналов-источников"), tl("Добавьте канал — волна возьмёт треки оттуда")
         elif sig[0] and sig[2]:
             v = vibe_parse(sig[10])
             vibe_line = vibe_name(v, self.p._vibe_artist_name(v)) if sig[10] else tl("Моя волна")
-            fact = self._fact_now(sig[2], sig[3])
+            fact = self._fact_now(sig[2], sig[3]) if sig[12] else None
             if fact is not None:
                 one, two = fact_teaser(fact[0]), vibe_line
             else:
@@ -1261,7 +1263,7 @@ class WaveScreen:
         col.addView(self._text(one, 15, _with_alpha(0xFFFFFFFF, 0.92), "medium", center=True, lines=2), self._llp(-1, -2))
         col.addView(self._text(two, 14, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True), self._llp(-1, -2, margins=(0, self.dp(3), 0, 0)))
         row.addView(col, self._lp(-1, -2, 16, (self.dp(40), 0, self.dp(8), 0)))
-        if sig[0] and sig[2] and self.p.catalog.channels and getattr(self.p, "_fact", None) is not None:
+        if fact is not None:
             self._click(row, lambda: self._open_fact(sig[2]), refresh=False)
         self._add(row, h=self.dp(self.HINT_H), top=16 if not (sig[0] and sig[2]) else 16 + self.LOWER)
     def _fact_now(self, artist, title):
@@ -1344,8 +1346,32 @@ class WaveScreen:
                 body.setText(state["text"])
 
             def another():
-                state["text"], state["bound"] = self._next_fact(artist, state["text"])
-                show()
+                if state.get("busy"):
+                    return
+                state["busy"] = True
+                nxt = self._next_fact(artist, state["text"])
+                shift = float(self.dp(16))
+                body.animate().alpha(jfloat(0.0)).translationY(jfloat(-shift)).setDuration(jlong(160)).start()
+                if nxt[1] != state["bound"]:
+                    label.animate().alpha(jfloat(0.0)).setDuration(jlong(160)).start()
+
+                def swap():
+                    try:
+                        from android.transition import TransitionManager, ChangeBounds
+                        from android.view.animation import DecelerateInterpolator as _Dec
+                        cb = ChangeBounds()
+                        cb.setDuration(jlong(260))
+                        cb.setInterpolator(_Dec(jfloat(1.4)))
+                        TransitionManager.beginDelayedTransition(box.getRootView(), cb)
+                    except Exception:
+                        pass
+                    state["text"], state["bound"] = nxt
+                    show()
+                    body.setTranslationY(jfloat(shift))
+                    body.animate().alpha(jfloat(1.0)).translationY(jfloat(0.0)).setDuration(jlong(280)).start()
+                    label.animate().alpha(jfloat(1.0)).setDuration(jlong(280)).start()
+                    ui(lambda: state.__setitem__("busy", False), 300)
+                ui(swap, 170)
             show()
             self._click(more, another, refresh=False)
             scroll = ScrollView(act)
@@ -1566,10 +1592,9 @@ class WaveScreen:
                 except Exception:
                     return
                 try:
-                    v.setAlpha(jfloat(0.6))
-                    v.animate().alpha(jfloat(1.0)).setDuration(jlong(220)).start()
+                    self._vibe_pop(v, it)
                 except Exception:
-                    pass
+                    wlog_exc("vibe pop")
                 if it.get("customize"):
                     self.open_customize()
                     return
@@ -1580,6 +1605,73 @@ class WaveScreen:
                 ui(self.refresh, 150)
             self._vib_click = OnClickListener(handler)
         return self._vib_click
+    def _vibe_pop(self, cell, it):
+        from android.animation import ObjectAnimator, AnimatorSet
+        from android.view.animation import DecelerateInterpolator, OvershootInterpolator
+        inner = cell.getChildAt(0)
+        if inner is None:
+            return
+        w, h = float(inner.getWidth() or 1), float(inner.getHeight() or 1)
+
+        def prep(view):
+            view.setPivotX(jfloat(w / 2.0))
+            view.setPivotY(jfloat(h))
+
+        def anim(view, prop, values, ms, interp, delay=0):
+            an = ObjectAnimator.ofFloat(view, prop, jarray(jfloat)([float(x) for x in values]))
+            an.setDuration(jlong(ms))
+            an.setInterpolator(interp)
+            if delay:
+                an.setStartDelay(jlong(delay))
+            return an
+        prep(inner)
+        lift = float(self.dp(24))
+        up = AnimatorSet()
+        up.playTogether(anim(inner, "translationY", (0.0, -lift), 170, DecelerateInterpolator(jfloat(1.6))),
+                        anim(inner, "scaleX", (1.0, 1.12), 170, DecelerateInterpolator(jfloat(1.6))),
+                        anim(inner, "scaleY", (1.0, 1.12), 170, DecelerateInterpolator(jfloat(1.6))))
+        down = AnimatorSet()
+        down.playTogether(anim(inner, "translationY", (-lift, 0.0), 420, OvershootInterpolator(jfloat(2.6))),
+                          anim(inner, "scaleX", (1.12, 1.0), 420, OvershootInterpolator(jfloat(2.2))),
+                          anim(inner, "scaleY", (1.12, 1.0), 420, OvershootInterpolator(jfloat(2.2))))
+        pop = AnimatorSet()
+        pop.playSequentially(up, down)
+        pop.start()
+        try:
+            cell.performHapticFeedback(4)
+        except Exception:
+            pass
+        icon = next((ic for _, c, ic in self._vib_cells if ic is not None and c.equals(cell)), None)
+        if icon is not None:
+            r0 = float(icon.getRotation())
+            anim(icon, "rotation", (r0, r0 + 360.0), 640, DecelerateInterpolator(jfloat(1.7)), 60).start()
+        row = cell.getParent()
+        pos = int(row.indexOfChild(cell)) if row is not None else -1
+        for d in (-2, -1, 1, 2):
+            other = row.getChildAt(pos + d) if pos >= 0 and 0 <= pos + d < int(row.getChildCount()) else None
+            body = other.getChildAt(0) if other is not None else None
+            if body is None:
+                continue
+            prep(body)
+            k = 1.0 if abs(d) == 1 else 0.5
+            side = 1.0 if d > 0 else -1.0
+            sway = AnimatorSet()
+            sway.playTogether(
+                anim(body, "translationX", (0.0, side * self.dp(12) * k, 0.0), 560, DecelerateInterpolator(jfloat(1.3)), 40 * abs(d)),
+                anim(body, "rotation", (0.0, side * 5.0 * k, -side * 2.0 * k, side * 0.8 * k, 0.0), 760, DecelerateInterpolator(jfloat(1.1)), 40 * abs(d)))
+            sway.start()
+        if it.get("customize"):
+            return
+        try:
+            self._flash(cell, color=vibe_tint(vibe_parse(it["id"])), radius=self.dp(250), grow_ms=620, fade_ms=700, peak=0.5)
+        except Exception:
+            wlog_exc("vibe glow")
+        hs = getattr(self, "_vib_hs", None)
+        if hs is not None:
+            try:
+                hs.smoothScrollTo(int(cell.getLeft()) - (int(hs.getWidth()) - int(cell.getWidth())) // 2, 0)
+            except Exception:
+                pass
     def _vibes(self):
         body, sheen = wave_asset("vdome_body.png"), wave_asset("vdome_sheen.png")
         if body is None or sheen is None:
@@ -1612,6 +1704,7 @@ class WaveScreen:
         hs.setOverScrollMode(2)
         hs.setClipChildren(False)
         hs.setAlpha(jfloat(0.0))
+        self._vib_hs = hs
         row = LinearLayout(self.ctx)
         row.setOrientation(0)
         row.setClipChildren(False)
@@ -1745,11 +1838,14 @@ class WaveScreen:
         peak = dome_top + int(dome_h * 0.10)
         cell = FrameLayout(self.ctx)
         cell.setClipChildren(False)
+        inner = FrameLayout(self.ctx)
+        inner.setClipChildren(False)
+        cell.addView(inner, self._lp(-1, -1))
         if not plain:
             dome = ImageView(self.ctx)
             dome.setScaleType(ImageView.ScaleType.FIT_XY)
             dome.setImageDrawable(self._dome_drawable(tint, body, sheen))
-            cell.addView(dome, self._lp(dome_w, dome_h, 51, (cell_w // 2 - int(dome_w * 0.56), dome_top, 0, 0)))
+            inner.addView(dome, self._lp(dome_w, dome_h, 51, (cell_w // 2 - int(dome_w * 0.56), dome_top, 0, 0)))
         icon = None
         if v.get("a"):
             name = it.get("name") or v["a"]
@@ -1761,12 +1857,12 @@ class WaveScreen:
             photo = ImageView(self.ctx)
             photo.setScaleType(ImageView.ScaleType.CENTER_CROP)
             ph.addView(photo, self._lp(-1, -1))
-            cell.addView(ph, self._lp(size, size, 49, (0, peak - int(size * 0.62), 0, 0)))
+            inner.addView(ph, self._lp(size, size, 49, (0, peak - int(size * 0.62), 0, 0)))
             try:
                 p.artist_photo(v["a"], name, lambda bmp, photo=photo: photo.setImageBitmap(bmp))
             except Exception:
                 wlog_exc("vibe photo")
-            cell.addView(self._text(tl("Исполнитель"), 12, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True),
+            inner.addView(self._text(tl("Исполнитель"), 12, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True),
                          self._lp(-1, -2, 49, (self.dp(4), peak + self.dp(16), self.dp(4), 0)))
             label_y = peak + self.dp(32)
             icon = ph
@@ -1781,9 +1877,9 @@ class WaveScreen:
                     icon.setColorFilter(self._cf(_mix(tint, white, 0.45)))
                 size = self.dp(71 if not plain else 52)
                 top = peak - int(size * 0.66) if not plain else self.dp(16)
-                cell.addView(icon, self._lp(size, size, 49, (0, top, 0, 0)))
+                inner.addView(icon, self._lp(size, size, 49, (0, top, 0, 0)))
             label_y = peak + self.dp(30) if not plain else self.dp(74)
-        cell.addView(self._text(name, 16, white, "medium", center=True, lines=2), self._lp(-1, -2, 49, (self.dp(6), label_y, self.dp(6), 0)))
+        inner.addView(self._text(name, 16, white, "medium", center=True, lines=2), self._lp(-1, -2, 49, (self.dp(6), label_y, self.dp(6), 0)))
         if sel:
             cell.setScaleX(jfloat(1.06))
             cell.setScaleY(jfloat(1.06))

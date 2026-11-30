@@ -2397,6 +2397,8 @@ class MyWavePlugin(BasePlugin):
                    subtext=tl("Кнопка в нижней панели приложения открывает панель волны"), on_change=self._main_tab_changed),
             Switch(key="show_streak", text=tl("Серия на панели волны"), default=True,
                    subtext=tl("Счётчик прослушанных подряд внизу панели и в плеере")),
+            Switch(key="fun_facts", text=tl("Фан-факты у звёздочки"), default=True,
+                   subtext=tl("Короткий факт об исполнителе на экране волны, по нажатию — полный текст")),
             Divider(),
         ]
         rows += self._lfm_rows(lfm_user, pending)

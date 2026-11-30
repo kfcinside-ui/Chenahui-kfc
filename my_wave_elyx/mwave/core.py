@@ -41,7 +41,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.3"
+VERSION = "2.3.4"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -681,7 +681,9 @@ def classify_outcome(reason, progress, listened, threshold):
     return "none"
 
 
-EN.update({"Случайный факт": "Random fact", "Ещё факт": "Another fact", " (готовый)": " (reused)", "Ассеты": "Assets", "нет: %s": "no: %s", "Экран волны": "Wave screen",
+EN.update({"Фан-факты у звёздочки": "Fun facts by the spark",
+           "Короткий факт об исполнителе на экране волны, по нажатию — полный текст": "A short fact about the artist on the wave screen, tap for the full text",
+           "Случайный факт": "Random fact", "Ещё факт": "Another fact", " (готовый)": " (reused)", "Ассеты": "Assets", "нет: %s": "no: %s", "Экран волны": "Wave screen",
            "Экран волны не открылся: %s": "The wave screen did not open: %s",
            "панель вкладок не на экране — открыта панель": "the tab bar is not on screen, the panel was opened"})
 
