@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов кнопкой «+»\n• Слушать по порядку или вперемешку во встроенном плеере\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels with «+»\n• Play in order or shuffled in the built-in player\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.0.3"
+__version__ = "1.0.4"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -125,6 +125,13 @@ EN = {
     "Плейлистов: %d, каналов в библиотеке: %d": "Playlists: %d, library channels: %d",
     "Последние события:": "Recent events:",
     "да": "yes",
+    "нет группы комментариев": "no comments group",
+    "прочитано %d, найдено %d": "read %d, found %d",
+    "Нет группы комментариев": "No comments group",
+    "Предложения приходят в группу комментариев канала каталога. Включите их: канал → Изменить → Обсуждение → привязать группу.": "Suggestions arrive in the catalog channel's comments group. Turn it on: channel → Edit → Discussion → link a group.",
+    "Группа предложений: %s": "Suggestions group: %s",
+    "Последнее предложение: %s": "Last suggestion: %s",
+    "Проверка предложений: %s": "Suggestions check: %s",
     "нет": "no",
     "Каталог — общий список каналов, его видят все. Любой может предложить канал, а появится он после одобрения владельца каталога.": "The catalog is a shared list of channels that everyone sees. Anyone can suggest a channel; it appears once the catalog owner approves it.",
 }
@@ -697,6 +704,9 @@ class Catalog:
         self.suggestions = []
         self.loading = False
         self.error = ""
+        self.group_state = ""
+        self.last_send = ""
+        self.last_fetch = ""
     def entries(self):
         return list(self.jf.data["entries"])
     def has(self, u):
@@ -1604,7 +1614,12 @@ class SuggestionsPage:
             items.append({"k": "sugg", "i": i, "title": self.s.p.channels.title(x["u"]), "sub": sub,
                           "ok": self.ok_listener, "no": self.no_listener})
         if not items:
-            items.append({"k": "empty", "title": tl("Нет новых предложений")})
+            cat = self.s.p.catalog
+            if cat.chat is not None and cat.group is None and not cat.loading:
+                items.append({"k": "empty", "title": tl("Нет группы комментариев"),
+                              "sub": tl("Предложения приходят в группу комментариев канала каталога. Включите их: канал → Изменить → Обсуждение → привязать группу.")})
+            else:
+                items.append({"k": "empty", "title": tl("Нет новых предложений"), "sub": cat.last_fetch})
         self.adapter.set_items(items)
     def _act(self, v, approve):
         try:
@@ -1996,14 +2011,13 @@ class MusicLibraryPlugin(BasePlugin):
                 offset = min(int(m.id) for m in msgs)
             cat.set_entries(parse_catalog(posts))
             cat.error = ""
-            try:
-                cat.group = self.tg.linked_group(acc, chat)
-            except TgError as e:
-                mlog("группа каталога: " + e.text)
+            self._find_group(acc)
             if cat.owner and cat.group is not None:
                 msgs = self.tg.history(acc, cat.group, limit=100)
                 cat.suggestions = parse_suggestions([(int(m.id), str(getattr(m, "message", "") or "")) for m in msgs],
                                                     [e["u"] for e in cat.entries()])
+                cat.last_fetch = time.strftime("%H:%M") + " · " + tl("прочитано %d, найдено %d") % (len(msgs), len(cat.suggestions))
+                mlog("предложения: прочитано %d сообщений, найдено %d" % (len(msgs), len(cat.suggestions)))
             self.changed()
             self._catalog_details()
         except TgError as e:
@@ -2014,6 +2028,25 @@ class MusicLibraryPlugin(BasePlugin):
         finally:
             cat.loading = False
             self.changed()
+
+    def _find_group(self, acc):
+        cat = self.catalog
+        if cat.chat is None:
+            return None
+        try:
+            cat.group = self.tg.linked_group(acc, cat.chat)
+        except TgError as e:
+            cat.group = None
+            cat.group_state = e.text
+            mlog("группа каталога: " + e.text)
+            return None
+        if cat.group is None:
+            cat.group_state = tl("нет группы комментариев")
+            mlog("у канала каталога нет группы комментариев")
+        else:
+            name = chat_username(cat.group)
+            cat.group_state = ("@" + name) if name else str(cat.group.title or cat.group.id)
+        return cat.group
 
     def _catalog_details(self):
         acc = self.account()
@@ -2102,8 +2135,9 @@ class MusicLibraryPlugin(BasePlugin):
             if got is None:
                 return
             chat, name = got
-            group = cat.group
+            group = cat.group or self._find_group(self.account())
             if group is None:
+                cat.last_send = time.strftime("%H:%M") + " · @" + name + " · " + tl("нет группы комментариев")
                 toast_err(tl("У канала каталога нет группы для предложений (включите комментарии)"))
                 return
             self._send_suggestion(group, name, chat)
@@ -2115,8 +2149,12 @@ class MusicLibraryPlugin(BasePlugin):
         text = "%s @%s\n%s" % (SUGGEST_TAG, name, str(chat.title or ""))
         try:
             self.tg.send_text(acc, group, text)
+            self.catalog.last_send = time.strftime("%H:%M") + " · @" + name + " · ok"
+            mlog("предложение @%s отправлено в группу %s" % (name, self.catalog.group_state))
             toast_ok(tl("Предложение отправлено, канал появится после одобрения"))
         except TgError as e:
+            self.catalog.last_send = time.strftime("%H:%M") + " · @" + name + " · " + e.text
+            mlog("предложение @%s: %s" % (name, e.text))
             need_join = any(x in e.text for x in ("CHAT_WRITE_FORBIDDEN", "USER_NOT_PARTICIPANT", "CHAT_GUEST_SEND_FORBIDDEN", "CHANNEL_PRIVATE"))
             if need_join and not joined:
                 ui(lambda: self._ask_join(group, name, chat))
@@ -2124,10 +2162,6 @@ class MusicLibraryPlugin(BasePlugin):
                 toast_err(tl("Не удалось отправить: %s") % e.text)
 
     def _ask_join(self, group, name, chat):
-        sheet = self.sheet
-        if sheet is None:
-            return
-
         def go():
             def bg():
                 try:
@@ -2138,7 +2172,24 @@ class MusicLibraryPlugin(BasePlugin):
                         return
                 self._send_suggestion(group, name, chat, joined=True)
             self.net.submit("join", bg)
-        sheet.confirm(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"), tl("Вступить"), go)
+        sheet = self.sheet
+        if sheet is not None:
+            sheet.confirm(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"), tl("Вступить"), go)
+            return
+        frag = get_last_fragment()
+        act = frag.getParentActivity() if frag is not None else None
+        if act is None:
+            toast_err(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"))
+            return
+        b = AlertDialogBuilder(act)
+        b.set_title(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"))
+
+        def ok(bld, w):
+            bld.dismiss()
+            go()
+        b.set_positive_button(tl("Вступить"), ok)
+        b.set_negative_button(tl("Отмена"), lambda bld, w: bld.dismiss())
+        b.show()
 
     def moderate(self, sugg, approve):
         def bg():
@@ -2280,6 +2331,9 @@ class MusicLibraryPlugin(BasePlugin):
             tl("Версия: %s") % __version__,
             tl("Каталог: %s, записей %d, вы владелец: %s") % ("@" + CATALOG, len(self.catalog.entries()),
                                                               tl("да") if self.is_owner() else tl("нет")),
+            tl("Группа предложений: %s") % (self.catalog.group_state or "—"),
+            tl("Последнее предложение: %s") % (self.catalog.last_send or "—"),
+            tl("Проверка предложений: %s") % (self.catalog.last_fetch or "—"),
             tl("Каналов с треками: %d, треков: %d") % (chans, tracks),
             tl("Плейлистов: %d, каналов в библиотеке: %d") % (len(self.library.lists()), len(self.library.live())),
             "",
