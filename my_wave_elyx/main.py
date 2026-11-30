@@ -333,6 +333,8 @@ class MyWavePlugin(BasePlugin):
                 self._flush()
             if n == 25 and not self.active:
                 self.wave_q.submit("warm", self._warm_engine)
+            if n == 25 or n % 120 == 0:
+                self._ml_sync_kick()
             if n == 15 or n % 120 == 0:
                 self._genre_kick()
                 self._index_kick()
@@ -1029,7 +1031,7 @@ class MyWavePlugin(BasePlugin):
             toast_info(tl("Волна остановлена"))
         self._panel_refresh()
     def _refresh_stale_channels(self):
-        stale = [ch for ch in list(self.catalog.channels.values()) if time.time() - ch.get("ts", 0) > 6 * 3600]
+        stale = [ch for ch in list(self.catalog.channels.values()) if not ch.get("ml") and time.time() - ch.get("ts", 0) > 6 * 3600]
         if not stale:
             return
         def bg():
@@ -1044,6 +1046,8 @@ class MyWavePlugin(BasePlugin):
         except Exception:
             return INDEX_DEPTHS[DEFAULT_DEPTH]
     def _needs_deep(self, ch):
+        if ch.get("ml"):
+            return False
         depth = self._index_depth()
         if depth > int(ch.get("depth_seen", 0)):
             return True
@@ -1345,6 +1349,8 @@ class MyWavePlugin(BasePlugin):
             lowest = min(ids)
             left = [m for m in left if m < lowest]
     def _index_channel(self, ch, quick=False):
+        if ch.get("ml"):
+            return 0
         acc = int(ch.get("acc", 0))
         cid = int(ch["id"])
         depth = self._index_depth()
@@ -1746,7 +1752,7 @@ class MyWavePlugin(BasePlugin):
             toast_err(tl("Источником может быть только канал или супергруппа"))
             return
         cid = int(chat.id)
-        if self.catalog.channel(cid):
+        if self.catalog.channel(cid) and not self.catalog.channel(cid).get("ml"):
             self.catalog.remove_channel(cid)
             toast_info(tl("Канал «%s» убран из Моей волны") % chat.title)
             self._refresh_settings()
@@ -1765,6 +1771,10 @@ class MyWavePlugin(BasePlugin):
             return ""
     def _add_channel_chat(self, acc, chat):
         ch = self.catalog.add_channel(int(chat.id), acc, str(chat.title or ""), self._chat_username(chat))
+        if ch.pop("ml", None):
+            ch["end"] = False
+            ch["depth_seen"] = 0
+            ch["ts"] = 0
         self._start_index(ch)
     def add_saved(self, *args):
         acc = UserConfig.selectedAccount
@@ -1812,9 +1822,157 @@ class MyWavePlugin(BasePlugin):
                 return
             ui(lambda: self._add_channel_chat(acc, chat))
         self.wave_q.submit("resolve_" + username, bg)
+    def music_library(self):
+        try:
+            inst = getattr(self, "_ml_inst", None)
+            if inst is not None:
+                if inst.api_alive():
+                    return inst
+                self._ml_inst = None
+            now = time.time()
+            if now - getattr(self, "_ml_miss_at", 0.0) < 5.0:
+                return None
+            self._ml_miss_at = now
+            module = next((m for m in list(sys.modules.values()) if getattr(m, "__id__", None) == "music_library"), None)
+            cls = getattr(module, "MusicLibraryPlugin", None) if module is not None else None
+            if cls is None:
+                return None
+            import gc
+            for obj in gc.get_referrers(cls):
+                if type(obj) is cls and hasattr(obj, "api_lists"):
+                    try:
+                        if obj.api_alive():
+                            self._ml_inst = obj
+                            return obj
+                    except Exception:
+                        pass
+        except Exception:
+            wlog_exc("music library lookup")
+        return None
+    def _ml_selected(self):
+        return self.catalog.jf.data.setdefault("ml_lists", {})
+    def _ml_summary(self):
+        if not hasattr(self, "catalog"):
+            return ""
+        n = len(self._ml_selected())
+        if self.music_library() is None:
+            return tl("Нужен плагин Music Library") + ((" · " + tl("подключено %d") % n) if n else "")
+        return tl("Плейлисты и каналы вашей библиотеки") + ((" · " + tl("подключено %d") % n) if n else "")
+    def _ml_source_usernames(self):
+        return {str(c.get("username") or "").lower() for c in self.catalog.channels.values() if not c.get("ml") and c.get("username")}
+    def _ml_page(self):
+        ml = self.music_library()
+        if ml is None:
+            return [Text(text=tl("Нужен плагин Music Library"), icon="msg_info",
+                         subtext=tl("Установите и включите Music Library, чтобы подключать её плейлисты"))]
+        try:
+            live, lists = ml.api_live(), ml.api_lists()
+        except Exception:
+            wlog_exc("music library api")
+            live, lists = [], []
+        sel = self._ml_selected()
+        have = self._ml_source_usernames()
+        rows = [Header(text=tl("Каналы библиотеки"))]
+        if not live:
+            rows.append(Text(text=tl("Список пуст")))
+        for x in live:
+            on = str(x["u"]).lower() in have
+            sub = "@%s · %s" % (x["u"], tl("%d треков") % max(0, int(x.get("count", 0))))
+            if on:
+                sub += " · ✓ " + tl("источник")
+            rows.append(Text(text=str(x["title"]), subtext=sub, icon="msg_channel",
+                             on_click=lambda v, u=x["u"], on=on: ui(lambda: self._ml_add_channel(u, on))))
+        rows.append(Header(text=tl("Мои плейлисты")))
+        if not lists:
+            rows.append(Text(text=tl("Список пуст")))
+        for x in lists:
+            on = x["id"] in sel
+            sub = tl("%d треков") % len(x["tracks"]) + " · " + (("✓ " + tl("в волне")) if on else tl("нажмите, чтобы подключить"))
+            rows.append(Text(text=str(x["name"]), subtext=sub, icon="msg_filled_data_music",
+                             on_click=lambda v, lid=x["id"], name=x["name"]: ui(lambda: self._ml_toggle(lid, name))))
+        rows.append(Divider(text=tl("Канал из библиотеки становится обычным источником. Плейлист добавляет в волну только свои треки и сам обновляется вместе с библиотекой.")))
+        return rows
+    def _ml_add_channel(self, u, on):
+        if on:
+            toast_info(tl("Уже источник волны"))
+            return
+        self.add_channel_by_text("@" + str(u))
+    def _ml_toggle(self, lid, name):
+        sel = self._ml_selected()
+        if lid in sel:
+            sel.pop(lid, None)
+            toast_info(tl("Плейлист «%s» отключён от волны") % name)
+        else:
+            sel[lid] = name
+            toast_ok(tl("Плейлист «%s» подключён к волне") % name)
+        self.catalog.jf.touch()
+        self._ml_sync_kick(force=True)
+        self._refresh_settings()
+    def _ml_sync_kick(self, force=False):
+        if not hasattr(self, "catalog"):
+            return
+        if not self._ml_selected() and not any(c.get("ml") for c in self.catalog.channels.values()):
+            return
+        self.index_q.submit("ml_sync", lambda: self._ml_sync(force))
+    def _ml_sync(self, force=False):
+        import hashlib as _h
+        sel = self._ml_selected()
+        ml = self.music_library()
+        if ml is None:
+            return
+        try:
+            lists = {x["id"]: x for x in ml.api_lists()}
+        except Exception:
+            wlog_exc("music library api")
+            return
+        for lid in [k for k in sel if k not in lists]:
+            sel.pop(lid, None)
+            self.catalog.jf.touch()
+        want = {}
+        for lid in sel:
+            for t in lists[lid]["tracks"]:
+                cid = int(t.get("c") or 0)
+                if cid:
+                    want.setdefault(cid, {})[int(t["m"])] = t
+        fp = _h.md5(repr(sorted((c, m) for c in want for m in want[c])).encode()).hexdigest()
+        if not force and fp == self.catalog.jf.data.get("ml_fp"):
+            return
+        acc = UserConfig.selectedAccount
+        changed = False
+        for ch in list(self.catalog.channels.values()):
+            if ch.get("ml") and int(ch["id"]) not in want:
+                self.catalog.remove_channel(int(ch["id"]))
+                changed = True
+        for cid, mids in want.items():
+            ch = self.catalog.channel(cid)
+            if ch is None:
+                u = str(next(iter(mids.values())).get("u") or "")
+                username = "" if (u.startswith("c") and u[1:].isdigit()) else u
+                ch = self.catalog.add_channel(cid, acc, "Music Library · " + ("@" + username if username else str(cid)), username)
+                ch["ml"] = True
+                ch["end"] = True
+                ch["ts"] = int(time.time())
+                changed = True
+            if ch.get("ml"):
+                with self.catalog.jf.lock:
+                    lst = self.catalog.jf.data["tracks"].get(str(cid), [])
+                    keep = [e for e in lst if int(e[0]) in mids]
+                    if len(keep) != len(lst):
+                        self.catalog.jf.data["tracks"][str(cid)] = keep
+                        self.catalog.jf.touch()
+                        changed = True
+            entries = [(mid, {"a": t.get("a", ""), "t": t.get("t", ""), "d": int(t.get("d") or 0)}) for mid, t in mids.items()]
+            if self.catalog.add_entries(cid, entries):
+                changed = True
+        self.catalog.jf.data["ml_fp"] = fp
+        self.catalog.jf.touch()
+        if changed:
+            self.catalog.rebuild()
+            self._vibes_kick(force=True)
+            self._refresh_settings()
     def reindex_all(self, *args):
         def bg():
-            for ch in list(self.catalog.channels.values()):
+            for ch in [c for c in list(self.catalog.channels.values()) if not c.get("ml")]:
                 self._index_channel(ch, quick=False)
             self.catalog.rebuild()
             toast_ok(tl("Каналы обновлены: %d треков") % len(self.catalog.items))
@@ -2416,7 +2574,10 @@ class MyWavePlugin(BasePlugin):
             rows.append(Text(text=tl("Добавить Избранное"), icon="msg_saved",
                              subtext=tl("Музыка из ваших «Избранных» станет источником волны"),
                              on_click=lambda v: ui(self.add_saved)))
-        channels = sorted(self.catalog.channels.values(), key=lambda c: str(c.get("title", "")).lower()) if hasattr(self, "catalog") else []
+        rows.append(Text(text=tl("Из Music Library"), icon="msg_filled_data_music", subtext=self._ml_summary(),
+                         create_sub_fragment=self._ml_page))
+        channels = sorted([c for c in self.catalog.channels.values() if not c.get("ml")],
+                          key=lambda c: str(c.get("title", "")).lower()) if hasattr(self, "catalog") else []
         for ch in channels:
             cid = int(ch["id"])
             sub = tl("%d треков") % self.catalog.channel_count(cid)

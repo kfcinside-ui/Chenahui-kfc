@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов кнопкой «+»\n• Слушать по порядку или вперемешку во встроенном плеере\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels with «+»\n• Play in order or shuffled in the built-in player\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -1672,6 +1672,45 @@ class MusicLibraryPlugin(BasePlugin):
 
     def account(self):
         return UserConfig.selectedAccount
+
+    def api_alive(self):
+        stop = getattr(self, "_stop", None)
+        return stop is not None and not stop.is_set()
+
+    def api_lists(self):
+        return [{"id": x["id"], "name": x["name"], "tracks": [dict(t) for t in x["tracks"]]} for x in self.library.lists()]
+
+    def api_live(self):
+        out = []
+        for u in self.library.live():
+            rec = self.channels.get(u) or {}
+            out.append({"u": rec.get("u") or u, "id": int(rec.get("id") or 0), "title": rec.get("title") or "@" + u,
+                        "count": self.channels.count(u)})
+        return out
+
+    def api_add_track(self, lid, track):
+        if self.library.get_list(lid) is None:
+            return "missing"
+        t = {"u": str(track.get("u") or "c%d" % int(track.get("c") or 0)), "c": int(track.get("c") or 0), "m": int(track["m"]),
+             "a": str(track.get("a") or ""), "t": str(track.get("t") or ""), "d": int(track.get("d") or 0)}
+        if not self.library.add_track(lid, t):
+            return "exists"
+        self.save_soon()
+        self.changed()
+        return "added"
+
+    def api_has_track(self, lid, cid, mid):
+        x = self.library.get_list(lid)
+        if x is None:
+            return False
+        cid, mid = int(cid), int(mid)
+        for t in x["tracks"]:
+            if int(t["m"]) != mid:
+                continue
+            c = int(t.get("c") or 0) or int((self.channels.get(t["u"]) or {}).get("id") or 0)
+            if c == cid:
+                return True
+        return False
 
     def catalog_name(self):
         return CATALOG
