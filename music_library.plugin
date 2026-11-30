@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов кнопкой «+»\n• Слушать по порядку или вперемешку во встроенном плеере\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels with «+»\n• Play in order or shuffled in the built-in player\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -18,7 +18,7 @@ import traceback
 from base_plugin import BasePlugin, MethodHook, MenuItemData, MenuItemType
 from android_utils import log as _sdk_log, run_on_ui_thread, R as JRunnable, OnClickListener
 from client_utils import send_request, get_last_fragment
-from ui.settings import Header, Divider, Switch, Input, Text
+from ui.settings import Header, Divider, Switch, Text
 from ui.bulletin import BulletinHelper
 from ui.alert import AlertDialogBuilder
 from file_utils import get_plugins_dir, ensure_dir_exists
@@ -38,7 +38,8 @@ from org.telegram.messenger import (
     UserConfig,
 )
 
-DEFAULT_CATALOG = ""
+CATALOG = "gfdhinbdthtest"
+OWNER_ID = 5665120361
 CATALOG_TAG = "#playlist"
 SUGGEST_TAG = "#suggest"
 MIN_TRACKS = 10
@@ -58,8 +59,6 @@ EN = {
     "Новый плейлист…": "New playlist…",
     "Каналы": "Channels",
     "Мои плейлисты": "My playlists",
-    "Каталог не настроен": "The catalog is not set up",
-    "Укажите канал каталога в настройках плагина": "Set the catalog channel in the plugin settings",
     "Загружаю каталог…": "Loading the catalog…",
     "Каталог пуст": "The catalog is empty",
     "Предложите первый канал": "Suggest the first channel",
@@ -90,7 +89,6 @@ EN = {
     "Отклонить": "Reject",
     "Нет новых предложений": "No new suggestions",
     "@channel или t.me/channel": "@channel or t.me/channel",
-    "Публичный канал с музыкой: @username или ссылка": "A public music channel: @username or link",
     "Куда добавить?": "Where to add it?",
     "В мою библиотеку": "To my library",
     "Предложить в каталог": "Suggest for the catalog",
@@ -114,8 +112,8 @@ EN = {
     "Загружаю треки…": "Loading tracks…",
     "Не удалось загрузить треки": "Could not load the tracks",
     "Плейлист пуст": "The playlist is empty",
-    "Канал каталога": "Catalog channel",
-    "Публичный канал с постами «#playlist @канал»; предложения приходят в его группу комментариев": "A public channel with «#playlist @channel» posts; suggestions arrive in its comments group",
+    "Каталог: @%s": "Catalog: @%s",
+    "Общий каталог плагина. Нажмите, чтобы открыть канал": "The plugin's shared catalog. Tap to open the channel",
     "Обновлять каналы": "Update channels",
     "Раз в 6 часов догружать новые треки из каналов библиотеки и каталога": "Every 6 hours fetch new tracks from library and catalog channels",
     "Открыть Music Library": "Open Music Library",
@@ -127,7 +125,6 @@ EN = {
     "Последние события:": "Recent events:",
     "да": "yes",
     "нет": "no",
-    "не задан": "not set",
     "Каталог — общий список каналов, его видят все. Любой может предложить канал, а появится он после одобрения владельца каталога.": "The catalog is a shared list of channels that everyone sees. Anyone can suggest a channel; it appears once the catalog owner approves it.",
 }
 _RU_LANGS = ("ru", "uk", "be", "kk")
@@ -328,16 +325,6 @@ def chat_username(chat):
 def is_broadcast(chat):
     try:
         return bool(chat.broadcast) and not bool(chat.megagroup)
-    except Exception:
-        return False
-
-
-def can_post(chat):
-    try:
-        if bool(chat.creator):
-            return True
-        r = chat.admin_rights
-        return r is not None and bool(r.post_messages)
     except Exception:
         return False
 
@@ -1328,22 +1315,19 @@ class HomePage:
         items = []
         if HomePage.tab == "catalog":
             cat = p.catalog
-            if not p.catalog_name():
-                items.append({"k": "empty", "title": tl("Каталог не настроен"), "sub": tl("Укажите канал каталога в настройках плагина")})
-            else:
-                items.append({"k": "action", "title": tl("Предложить канал"), "do": "suggest"})
-                if cat.owner:
-                    items.append({"k": "action", "title": tl("Предложения (%d)") % len(cat.suggestions), "do": "suggestions"})
-                entries = [e for e in cat.entries() if self.match(e["u"], p.channels.title(e["u"]), e.get("desc"))]
-                for e in entries:
-                    items.append(self.chan_item(e["u"], e.get("desc")))
-                if not entries:
-                    if cat.loading:
-                        items.append({"k": "empty", "title": tl("Загружаю каталог…")})
-                    elif self.query:
-                        items.append({"k": "empty", "title": tl("Ничего не найдено")})
-                    else:
-                        items.append({"k": "empty", "title": tl("Каталог пуст"), "sub": cat.error or tl("Предложите первый канал")})
+            items.append({"k": "action", "title": tl("Предложить канал"), "do": "suggest"})
+            if cat.owner:
+                items.append({"k": "action", "title": tl("Предложения (%d)") % len(cat.suggestions), "do": "suggestions"})
+            entries = [e for e in cat.entries() if self.match(e["u"], p.channels.title(e["u"]), e.get("desc"))]
+            for e in entries:
+                items.append(self.chan_item(e["u"], e.get("desc")))
+            if not entries:
+                if cat.loading:
+                    items.append({"k": "empty", "title": tl("Загружаю каталог…")})
+                elif self.query:
+                    items.append({"k": "empty", "title": tl("Ничего не найдено")})
+                else:
+                    items.append({"k": "empty", "title": tl("Каталог пуст"), "sub": cat.error or tl("Предложите первый канал")})
         else:
             lib = p.library
             items.append({"k": "action", "title": tl("Добавить канал"), "do": "add"})
@@ -1668,8 +1652,13 @@ class MusicLibraryPlugin(BasePlugin):
         return UserConfig.selectedAccount
 
     def catalog_name(self):
-        name = parse_username(str(self.get_setting("catalog", DEFAULT_CATALOG) or DEFAULT_CATALOG))
-        return name or ""
+        return CATALOG
+
+    def is_owner(self, acc=None):
+        try:
+            return int(UserConfig.getInstance(self.account() if acc is None else acc).getClientUserId()) == OWNER_ID
+        except Exception:
+            return False
 
     def flush(self):
         for f in (getattr(self, "f_catalog", None), getattr(self, "f_channels", None), getattr(self, "f_library", None)):
@@ -1725,8 +1714,6 @@ class MusicLibraryPlugin(BasePlugin):
                 self.sheet.close()
         except Exception:
             pass
-        if not self.catalog_name():
-            HomePage.tab = "library"
         self.sheet = Sheet(self, act)
         try:
             self.sheet.open()
@@ -1824,7 +1811,7 @@ class MusicLibraryPlugin(BasePlugin):
                 cat.error = tl("Канал не найден")
                 return
             cat.chat = chat
-            cat.owner = can_post(chat)
+            cat.owner = self.is_owner(acc)
             posts, offset = [], 0
             for _ in range(10):
                 msgs = self.tg.history(acc, chat, offset_id=offset)
@@ -2086,13 +2073,26 @@ class MusicLibraryPlugin(BasePlugin):
         return [
             Header(text="Music Library"),
             Text(text=tl("Открыть Music Library"), icon="msg_filled_data_music", on_click=lambda v: ui(self.open)),
-            Input(key="catalog", text=tl("Канал каталога"), default=DEFAULT_CATALOG,
-                  subtext=tl("Публичный канал с постами «#playlist @канал»; предложения приходят в его группу комментариев")),
+            Text(text=tl("Каталог: @%s") % CATALOG, icon="msg_channel",
+                 subtext=tl("Общий каталог плагина. Нажмите, чтобы открыть канал"), on_click=lambda v: ui(self.open_catalog_channel)),
             Switch(key="auto_update", text=tl("Обновлять каналы"), default=True,
                    subtext=tl("Раз в 6 часов догружать новые треки из каналов библиотеки и каталога")),
             Divider(text=tl("Каталог — общий список каналов, его видят все. Любой может предложить канал, а появится он после одобрения владельца каталога.")),
             Text(text=tl("Диагностика"), icon="msg_info", on_click=lambda v: ui(self.diagnostics)),
         ]
+
+    def open_catalog_channel(self):
+        frag = get_last_fragment()
+        try:
+            frag.getMessagesController().openByUserName(CATALOG, frag, 1)
+            return
+        except Exception:
+            pass
+        try:
+            from org.telegram.messenger.browser import Browser
+            Browser.openUrl(frag.getParentActivity(), "https://t.me/" + CATALOG)
+        except Exception:
+            mlog_exc("open catalog")
 
     def diagnostics(self):
         frag = get_last_fragment()
@@ -2102,8 +2102,8 @@ class MusicLibraryPlugin(BasePlugin):
         chans, tracks = self.channels.totals()
         lines = [
             tl("Версия: %s") % __version__,
-            tl("Каталог: %s, записей %d, вы владелец: %s") % ("@" + self.catalog_name() if self.catalog_name() else tl("не задан"),
-                                                              len(self.catalog.entries()), tl("да") if self.catalog.owner else tl("нет")),
+            tl("Каталог: %s, записей %d, вы владелец: %s") % ("@" + CATALOG, len(self.catalog.entries()),
+                                                              tl("да") if self.is_owner() else tl("нет")),
             tl("Каналов с треками: %d, треков: %d") % (chans, tracks),
             tl("Плейлистов: %d, каналов в библиотеке: %d") % (len(self.library.lists()), len(self.library.live())),
             "",
