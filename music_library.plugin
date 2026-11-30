@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов кнопкой «+»\n• Слушать по порядку или вперемешку во встроенном плеере\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels with «+»\n• Play in order or shuffled in the built-in player\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.0.4"
+__version__ = "1.0.5"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -126,6 +126,11 @@ EN = {
     "Последние события:": "Recent events:",
     "да": "yes",
     "нет группы комментариев": "no comments group",
+    "проверяю": "checking",
+    "отправлено в %s": "sent to %s",
+    "ошибка отправки: %s": "sending failed: %s",
+    "вступил в группу": "joined the group",
+    "ошибка вступления: %s": "joining failed: %s",
     "прочитано %d, найдено %d": "read %d, found %d",
     "Нет группы комментариев": "No comments group",
     "Предложения приходят в группу комментариев канала каталога. Включите их: канал → Изменить → Обсуждение → привязать группу.": "Suggestions arrive in the catalog channel's comments group. Turn it on: channel → Edit → Discussion → link a group.",
@@ -190,8 +195,19 @@ def ui(fn, delay=0):
         run_on_ui_thread(run)
 
 
+_SHEET = {"s": None}
+
+
 def _toast(kind, text):
     def show():
+        sheet = _SHEET["s"]
+        if sheet is not None:
+            try:
+                if sheet.alive():
+                    sheet.notify(text, kind)
+                    return
+            except Exception:
+                pass
         try:
             getattr(BulletinHelper, kind)(text)
         except Exception:
@@ -853,10 +869,19 @@ class Sheet:
         root = LinearLayout(self.act)
         root.setOrientation(1)
         root.setBackground(self.rounded(self.c["bg"], self.dp(14)))
-        host = FrameLayout(self.act)
+        frame = FrameLayout(self.act)
         height = int(int(AndroidUtilities.displaySize.y) * 0.88) or self.dp(600)
-        root.addView(host, self.lp(-1, height))
+        root.addView(frame, self.lp(-1, height))
+        host = FrameLayout(self.act)
+        frame.addView(host, self.flp(-1, -1))
         self.host = host
+        note = self.text("", 14, _sgn(0xFFFFFFFF), bold=True, lines=3)
+        note.setGravity(17)
+        note.setPadding(self.dp(16), self.dp(10), self.dp(16), self.dp(10))
+        note.setVisibility(8)
+        frame.addView(note, self.flp(-2, -2, 81, (self.dp(16), 0, self.dp(16), self.dp(20))))
+        self.note = note
+        self.note_gen = 0
         b = BottomSheet.Builder(self.act)
         b.setCustomView(root)
         b.setApplyTopPadding(False)
@@ -873,7 +898,32 @@ class Sheet:
             self.dialog.setOnDismissListener(self.keep)
         except Exception:
             mlog_exc("dismiss")
+        _SHEET["s"] = self
         self.push(HomePage(self))
+    def alive(self):
+        try:
+            return self.dialog is not None and bool(self.dialog.isShowing())
+        except Exception:
+            return False
+    def notify(self, text, kind):
+        note = getattr(self, "note", None)
+        if note is None:
+            return
+        colors = {"show_error": 0xFFD9483B, "show_success": 0xFF2E9E57}
+        note.setBackground(self.rounded(_sgn(colors.get(kind, 0xF02C2C33)), self.dp(14)))
+        note.setText(text)
+        note.setVisibility(0)
+        note.setAlpha(jfloat(0.0))
+        note.setTranslationY(jfloat(float(self.dp(12))))
+        note.animate().alpha(jfloat(1.0)).translationY(jfloat(0.0)).setDuration(jlong(160)).start()
+        self.note_gen += 1
+        gen = self.note_gen
+
+        def hide():
+            if gen == self.note_gen:
+                note.animate().alpha(jfloat(0.0)).setDuration(jlong(220)).start()
+                ui(lambda: note.setVisibility(8) if gen == self.note_gen else None, 240)
+        ui(hide, 3200)
     def push(self, page):
         self.stack.append(page)
         self._show(page, 1)
@@ -1644,6 +1694,13 @@ class MusicLibraryPlugin(BasePlugin):
         self.f_channels = JsonFile(os.path.join(self.data_dir, "channels.json"), {}).load()
         self.f_library = JsonFile(os.path.join(self.data_dir, "library.json"), {}).load()
         self.catalog = Catalog(self.f_catalog)
+        diag = self.f_catalog.data.get("diag") or {}
+        self.catalog.group_state = diag.get("group", "")
+        self.catalog.last_send = diag.get("send", "")
+        self.catalog.last_fetch = diag.get("fetch", "")
+        saved_log = [x for x in (self.f_catalog.data.get("log") or []) if x not in _LOG]
+        _LOG[:0] = saved_log[-30:]
+        self._log_saved = _LOG[-1] if _LOG else None
         self.channels = Channels(self.f_channels)
         self.library = Library(self.f_library)
         self.tg = TgApi()
@@ -1737,6 +1794,10 @@ class MusicLibraryPlugin(BasePlugin):
             return False
 
     def flush(self):
+        if getattr(self, "f_catalog", None) is not None and _LOG and _LOG[-1] != getattr(self, "_log_saved", None):
+            self.f_catalog.data["log"] = list(_LOG[-30:])
+            self._log_saved = _LOG[-1]
+            self.f_catalog.touch()
         for f in (getattr(self, "f_catalog", None), getattr(self, "f_channels", None), getattr(self, "f_library", None)):
             if f is not None:
                 f.save()
@@ -1800,6 +1861,8 @@ class MusicLibraryPlugin(BasePlugin):
     def sheet_closed(self, sheet):
         if self.sheet is sheet:
             self.sheet = None
+        if _SHEET["s"] is sheet:
+            _SHEET["s"] = None
 
     def indexing(self, u):
         return u.lower() in self._indexing
@@ -2016,8 +2079,10 @@ class MusicLibraryPlugin(BasePlugin):
                 msgs = self.tg.history(acc, cat.group, limit=100)
                 cat.suggestions = parse_suggestions([(int(m.id), str(getattr(m, "message", "") or "")) for m in msgs],
                                                     [e["u"] for e in cat.entries()])
-                cat.last_fetch = time.strftime("%H:%M") + " · " + tl("прочитано %d, найдено %d") % (len(msgs), len(cat.suggestions))
+                cat.last_fetch = time.strftime("%d.%m %H:%M") + " · " + tl("прочитано %d, найдено %d") % (len(msgs), len(cat.suggestions))
                 mlog("предложения: прочитано %d сообщений, найдено %d" % (len(msgs), len(cat.suggestions)))
+                self._save_diag()
+            mlog("каталог: записей %d, группа %s, владелец %s" % (len(cat.entries()), cat.group_state or "—", "да" if cat.owner else "нет"))
             self.changed()
             self._catalog_details()
         except TgError as e:
@@ -2028,6 +2093,16 @@ class MusicLibraryPlugin(BasePlugin):
         finally:
             cat.loading = False
             self.changed()
+
+    def _note(self, u, reason):
+        self.catalog.last_send = time.strftime("%d.%m %H:%M") + " · @" + str(u) + " · " + str(reason)
+        mlog("предложение @%s: %s" % (u, reason))
+        self._save_diag()
+
+    def _save_diag(self):
+        cat = self.catalog
+        self.f_catalog.data["diag"] = {"group": cat.group_state, "send": cat.last_send, "fetch": cat.last_fetch}
+        self.f_catalog.touch()
 
     def _find_group(self, acc):
         cat = self.catalog
@@ -2046,6 +2121,7 @@ class MusicLibraryPlugin(BasePlugin):
         else:
             name = chat_username(cat.group)
             cat.group_state = ("@" + name) if name else str(cat.group.title or cat.group.id)
+        self._save_diag()
         return cat.group
 
     def _catalog_details(self):
@@ -2090,31 +2166,38 @@ class MusicLibraryPlugin(BasePlugin):
 
     def _check_channel(self, u):
         acc = self.account()
+        reason = None
+        chat = None
         try:
             chat = self.tg.resolve(acc, u)
-        except TgError:
-            chat = None
-        if chat is None:
-            toast_err(tl("Канал не найден"))
-            return None
-        if not is_broadcast(chat):
-            toast_err(tl("Это не канал"))
-            return None
-        _, count = self.tg.search_music(acc, chat, limit=1)
-        if int(count or 0) < MIN_TRACKS:
-            toast_err(tl("В канале меньше %d треков") % MIN_TRACKS)
-            return None
+        except TgError as e:
+            reason = tl("Канал не найден") + " (" + e.text + ")"
+        if reason is None and chat is None:
+            reason = tl("Канал не найден")
+        if reason is None and not is_broadcast(chat):
+            reason = tl("Это не канал")
+        count = 0
+        if reason is None:
+            try:
+                _, count = self.tg.search_music(acc, chat, limit=1)
+            except TgError as e:
+                reason = e.text
+        if reason is None and int(count or 0) < MIN_TRACKS:
+            reason = (tl("В канале меньше %d треков") % MIN_TRACKS) + " (%d)" % int(count or 0)
+        if reason is not None:
+            toast_err(reason)
+            return None, None, reason
         name = chat_username(chat) or u
         self.channels.info(name, int(chat.id), str(chat.title or ""), name)
         self.channels.ensure(name)["count"] = int(count)
-        return chat, name
+        return chat, name, None
 
     def add_to_library(self, u):
         def bg():
-            got = self._check_channel(u)
-            if got is None:
+            chat, name, reason = self._check_channel(u)
+            if reason is not None:
+                mlog("в библиотеку @%s: %s" % (u, reason))
                 return
-            chat, name = got
             self.library.add_live(name)
             self.save_soon()
             toast_ok(tl("Добавлено в библиотеку: %s") % str(chat.title or name))
@@ -2126,18 +2209,20 @@ class MusicLibraryPlugin(BasePlugin):
     def suggest(self, u):
         def bg():
             cat = self.catalog
+            self._note(u, tl("проверяю"))
             if cat.chat is None:
                 self._catalog_sync()
             if cat.has(u):
+                self._note(u, tl("Канал уже в каталоге"))
                 toast_info(tl("Канал уже в каталоге"))
                 return
-            got = self._check_channel(u)
-            if got is None:
+            chat, name, reason = self._check_channel(u)
+            if reason is not None:
+                self._note(u, reason)
                 return
-            chat, name = got
             group = cat.group or self._find_group(self.account())
             if group is None:
-                cat.last_send = time.strftime("%H:%M") + " · @" + name + " · " + tl("нет группы комментариев")
+                self._note(name, tl("нет группы комментариев"))
                 toast_err(tl("У канала каталога нет группы для предложений (включите комментарии)"))
                 return
             self._send_suggestion(group, name, chat)
@@ -2149,12 +2234,10 @@ class MusicLibraryPlugin(BasePlugin):
         text = "%s @%s\n%s" % (SUGGEST_TAG, name, str(chat.title or ""))
         try:
             self.tg.send_text(acc, group, text)
-            self.catalog.last_send = time.strftime("%H:%M") + " · @" + name + " · ok"
-            mlog("предложение @%s отправлено в группу %s" % (name, self.catalog.group_state))
+            self._note(name, tl("отправлено в %s") % self.catalog.group_state)
             toast_ok(tl("Предложение отправлено, канал появится после одобрения"))
         except TgError as e:
-            self.catalog.last_send = time.strftime("%H:%M") + " · @" + name + " · " + e.text
-            mlog("предложение @%s: %s" % (name, e.text))
+            self._note(name, tl("ошибка отправки: %s") % e.text)
             need_join = any(x in e.text for x in ("CHAT_WRITE_FORBIDDEN", "USER_NOT_PARTICIPANT", "CHAT_GUEST_SEND_FORBIDDEN", "CHANNEL_PRIVATE"))
             if need_join and not joined:
                 ui(lambda: self._ask_join(group, name, chat))
@@ -2166,8 +2249,10 @@ class MusicLibraryPlugin(BasePlugin):
             def bg():
                 try:
                     self.tg.join(self.account(), group)
+                    self._note(name, tl("вступил в группу"))
                 except TgError as e:
                     if "ALREADY" not in e.text:
+                        self._note(name, tl("ошибка вступления: %s") % e.text)
                         toast_err(tl("Не удалось отправить: %s") % e.text)
                         return
                 self._send_suggestion(group, name, chat, joined=True)
