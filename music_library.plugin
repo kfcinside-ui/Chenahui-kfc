@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов кнопкой «+»\n• Слушать по порядку или вперемешку во встроенном плеере\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels with «+»\n• Play in order or shuffled in the built-in player\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -15,6 +15,7 @@ import re
 import threading
 import time
 import traceback
+from collections import OrderedDict
 from base_plugin import BasePlugin, MethodHook, MenuItemData, MenuItemType
 from android_utils import log as _sdk_log, run_on_ui_thread, R as JRunnable, OnClickListener
 from client_utils import send_request, get_last_fragment
@@ -893,6 +894,11 @@ class Sheet:
                 self.stack[-1].refresh()
             except Exception:
                 mlog_exc("refresh")
+    def rebind(self):
+        if self.stack:
+            ad = getattr(self.stack[-1], "adapter", None)
+            if ad is not None:
+                ad.set_items(ad.items)
     def header(self, title, actions=()):
         from android.widget import FrameLayout, LinearLayout
         bar = FrameLayout(self.act)
@@ -1085,17 +1091,29 @@ class Sheet:
         h["s"].setText(item["sub"])
         self.set_avatar(h, item["title"], item["title"], 0, color=0xFF8E85EE)
     def _make_track(self):
-        row = self._row(58)
-        num = self.text("", 13, self.c["gray"])
-        num.setGravity(5)
-        row.addView(num, self.lp(self.dp(30), -2))
-        t, s = self._two_lines(row, 10)
+        from android.widget import FrameLayout
+        row = self._row(62)
+        size = self.dp(46)
+        box = FrameLayout(self.act)
+        box.setBackground(self.rounded(self.c["field"], self.dp(8)))
+        note = self.icon("msg_filled_data_music", with_alpha(self.c["gray"], 0.6))
+        box.addView(note, self.flp(-1, -1))
+        img = None
+        try:
+            from org.telegram.ui.Components import BackupImageView
+            img = BackupImageView(self.act)
+            img.setRoundRadius(self.dp(8))
+            box.addView(img, self.flp(-1, -1))
+        except Exception:
+            img = None
+        row.addView(box, self.lp(size, size))
+        t, s = self._two_lines(row, 12)
         plus = self.icon("msg_add", self.c["gray"])
         plus.setFocusable(False)
         row.addView(plus, self.lp(self.dp(44), self.dp(44)))
-        return {"view": row, "t": t, "s": s, "num": num, "plus": plus}
+        return {"view": row, "t": t, "s": s, "img": img, "plus": plus, "ckey": None}
     def _bind_track(self, h, item):
-        h["num"].setText(str(item["n"]))
+        self.p.bind_cover(h, item["track"])
         h["t"].setText(item["title"])
         h["s"].setText(item["sub"])
         plus = h["plus"]
@@ -1450,7 +1468,7 @@ class TrackPage:
         items = []
         for i, t in enumerate(shown):
             sub = (t["a"] or "—") + (" · " + clock(t["d"]) if t.get("d") else "")
-            items.append({"k": "track", "i": i, "n": i + 1, "title": t["t"], "sub": sub, "plus": self.plus_listener})
+            items.append({"k": "track", "i": i, "n": i + 1, "title": t["t"], "sub": sub, "plus": self.plus_listener, "track": t})
         if not items:
             items.append({"k": "empty", "title": tl("Ничего не найдено") if q else self.empty_text()})
         self.status.setText(self.status_text(len(all_tracks)))
@@ -1620,6 +1638,10 @@ class MusicLibraryPlugin(BasePlugin):
         self.index_q.start()
         self.sheet = None
         self._indexing = set()
+        self.msg_cache = OrderedDict()
+        self.msg_lock = threading.Lock()
+        self.cover_wanted = OrderedDict()
+        self.cover_miss = set()
         self._changed_at = 0.0
         self._stop = threading.Event()
         threading.Thread(target=self._tick, name="MusicLibrary-tick", daemon=True).start()
@@ -1752,6 +1774,7 @@ class MusicLibraryPlugin(BasePlugin):
                     msgs, count = self.tg.search_music(acc, chat, offset_id=offset, min_id=rec["max"])
                     rows = [m for m in (extract_meta(x) for x in msgs) if m]
                     self.channels.merge(u, rows)
+                    self.remember(u, msgs)
                     if count:
                         rec["count"] = max(int(count), len(rec["tracks"]))
                     self.changed()
@@ -1765,6 +1788,7 @@ class MusicLibraryPlugin(BasePlugin):
                     msgs, count = self.tg.search_music(acc, chat, offset_id=offset)
                     rows = [m for m in (extract_meta(x) for x in msgs) if m]
                     self.channels.merge(u, rows)
+                    self.remember(u, msgs)
                     rec["count"] = max(int(count or 0), len(rec["tracks"]))
                     self.changed()
                     if len(msgs) < 100 or (offset and min(int(x.id) for x in msgs) >= offset):
@@ -1783,6 +1807,118 @@ class MusicLibraryPlugin(BasePlugin):
         finally:
             self._indexing.discard(key)
             self.changed()
+
+    def remember(self, u, msgs):
+        key = u.lower()
+        with self.msg_lock:
+            for m in msgs:
+                k = (key, int(m.id))
+                if k not in self.msg_cache:
+                    self.msg_cache[k] = m
+                self.msg_cache.move_to_end(k)
+            while len(self.msg_cache) > 2500:
+                self.msg_cache.popitem(last=False)
+
+    def cover_object(self, k):
+        with self.msg_lock:
+            m = self.msg_cache.get(k)
+            if m is not None:
+                self.msg_cache.move_to_end(k)
+        if m is None or isinstance(m, tuple):
+            return m[1] if isinstance(m, tuple) else None
+        try:
+            mo = MessageObject(self.account(), m, False, False)
+        except Exception:
+            mlog_exc("cover object")
+            return None
+        with self.msg_lock:
+            self.msg_cache[k] = ("mo", mo)
+        return mo
+
+    def bind_cover(self, holder, t):
+        img = holder.get("img")
+        if img is None:
+            return
+        k = (t["u"].lower(), int(t["m"]))
+        holder["ckey"] = k
+        mo = self.cover_object(k)
+        if mo is None:
+            img.setImageDrawable(None)
+            if k not in self.cover_miss:
+                self.want_cover(k, t)
+            return
+        self.apply_cover(img, mo)
+
+    def apply_cover(self, img, mo):
+        try:
+            from org.telegram.messenger import FileLoader, ImageLocation
+            doc = mo.getDocument()
+            thumbs = doc.thumbs if doc is not None else None
+            thumb = FileLoader.getClosestPhotoSizeWithSize(thumbs, 90) if thumbs is not None and thumbs.size() > 0 else None
+            if thumb is not None:
+                img.setImage(ImageLocation.getForDocument(thumb, doc), "46_46", None, None, mo)
+                return
+        except Exception:
+            mlog_exc("cover thumb")
+        try:
+            url = mo.getArtworkUrl(True)
+            if url:
+                img.setImage(str(url), "46_46", None)
+                return
+        except Exception:
+            pass
+        img.setImageDrawable(None)
+
+    def want_cover(self, k, t):
+        with self.msg_lock:
+            self.cover_wanted[k] = (t["u"], t.get("c", 0))
+            self.cover_wanted.move_to_end(k)
+            while len(self.cover_wanted) > 60:
+                self.cover_wanted.popitem(last=False)
+        if not getattr(self, "_cover_soon", False):
+            self._cover_soon = True
+            ui(self._cover_go, 120)
+
+    def _cover_go(self):
+        self._cover_soon = False
+        self.net.submit("covers", self._covers_bg)
+
+    def _covers_bg(self):
+        acc = self.account()
+        with self.msg_lock:
+            wanted, self.cover_wanted = self.cover_wanted, OrderedDict()
+        by_ch = {}
+        for (key, mid), (u, cid) in reversed(list(wanted.items())):
+            by_ch.setdefault(key, [u, cid, []])[2].append(mid)
+        got = False
+        for key, (u, cid, mids) in by_ch.items():
+            try:
+                rec = self.channels.get(u) or {}
+                chat = self.tg.chat(acc, rec.get("id") or cid, u)
+                if chat is None:
+                    continue
+                msgs = self.tg.messages(acc, chat, mids[:100])
+                self.remember(u, msgs)
+                have = {int(m.id) for m in msgs if extract_meta(m)}
+                for mid in mids:
+                    if mid not in have:
+                        self.cover_miss.add((key, mid))
+                got = got or bool(have)
+            except TgError as e:
+                mlog("обложки @%s: %s" % (u, e.text))
+            except Exception:
+                mlog_exc("covers")
+        if got:
+            ui(self._rebind)
+        with self.msg_lock:
+            more = bool(self.cover_wanted)
+        if more:
+            ui(self._cover_go, 300)
+
+    def _rebind(self):
+        sheet = self.sheet
+        if sheet is not None:
+            sheet.rebind()
 
     def catalog_kick(self, force=False):
         name = self.catalog_name()
@@ -2034,6 +2170,7 @@ class MusicLibraryPlugin(BasePlugin):
                     for msg in self.tg.messages(acc, chat, mids[i:i + 100]):
                         if extract_meta(msg):
                             found[(key, int(msg.id))] = msg
+                            self.remember(u, [msg])
                 missing = [m for m in mids if (key, m) not in found]
                 if missing:
                     self.channels.drop(u, missing)
