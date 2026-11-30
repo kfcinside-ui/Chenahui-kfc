@@ -41,7 +41,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.5"
+VERSION = "2.3.6"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -364,7 +364,7 @@ EN = {
     "%s: %d из %d": "%s: %d of %d",
     "Волна активна: %s, в плейлисте %d, готово следующих %d": "Wave active: %s, in the playlist: %d, next ready: %d",
     "Подходящих треков: %d%s": "Suitable tracks: %d%s",
-    " (всё новое прослушано — повторы)": " (everything new has been played, repeating)",
+    " (новые закончились — берутся слышанные раньше)": " (new ones ran out, taking ones heard before)",
     "Сообщений в памяти: %d": "Messages in memory: %d",
     "Жанры определены: %d из %d%s": "Genres detected: %d of %d%s",
     " (идёт)": " (in progress)",
@@ -625,6 +625,13 @@ def title_key(title):
     return norm_text(t)
 def track_key(artist, title):
     return artist_key(artist) + "|" + title_key(title)
+_ANY_BRACKETS = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]")
+_TITLE_TAIL = re.compile(r"\s+[-–—|]\s+")
+@functools.lru_cache(maxsize=16384)
+def same_song_key(artist, title):
+    t = _FEAT.sub(" ", _ANY_BRACKETS.sub(" ", title or ""))
+    t = _TITLE_TAIL.split(t, 1)[0]
+    return artist_key(artist) + "|" + (norm_text(t) or title_key(title))
 _CYR_RE = re.compile("[а-яё]", re.I)
 _TRANSLIT = {
     "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh", "з": "z", "и": "i", "й": "y",
@@ -1123,6 +1130,7 @@ __all__ = [
     'has_cyrillic',
     '_latin',
     'same_artist',
+    'same_song_key',
     'parse_facts',
     'facts_all',
     'facts_for',

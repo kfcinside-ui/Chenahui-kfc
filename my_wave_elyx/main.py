@@ -907,7 +907,8 @@ class MyWavePlugin(BasePlugin):
     def _still_wanted(self, it):
         if (it.ak and self.profile.is_banned(it.ak)) or self.profile.is_disliked(it.tk):
             return False
-        return self.engine.repeating or it.tk not in self.engine.session_played
+        tr = self.catalog.items.get(it.pk)
+        return not (self.engine.played_in_session(tr) if tr is not None else it.tk in self.engine.session_played)
     def _make_item(self, pk):
         tr = self.catalog.items.get(pk)
         msg = self.catalog.get_msg(pk)
@@ -1966,6 +1967,7 @@ class MyWavePlugin(BasePlugin):
     def _set_mode(self, key, value):
         self.set_setting(key, value)
         if key == "mood":
+            self._fresh_played = True
             self.set_setting("vibe", ("m:%d" % (int(value) - 1)) if value else "")
         if key == "mood" and value:
             self._mood_kick()
@@ -1982,6 +1984,9 @@ class MyWavePlugin(BasePlugin):
                 self.wave_q.submit("mode", self._mode_bg)
         ui(later, 800)
     def _mode_bg(self):
+        if getattr(self, "_fresh_played", False):
+            self._fresh_played = False
+            self.engine.reset_played()
         cnt = self._recompute_for_mood()
         self._rc_ts = time.time()
         mood = self.engine.mood()
@@ -2037,6 +2042,7 @@ class MyWavePlugin(BasePlugin):
             self.engine.new_session(seed[0])
             self.net_q.submit("seed_sim", lambda: self._safe_net(lambda: self.sim.fetch_similar(seed[1])))
         self._play_now = True
+        self._fresh_played = True
         self._mode_gen += 1
         self.wave_q.submit("mode", self._mode_bg)
     def artist_photo(self, ak, name, done):
@@ -2196,7 +2202,7 @@ class MyWavePlugin(BasePlugin):
         lines += [
             "",
             tl("Волна активна: %s, в плейлисте %d, готово следующих %d") % (tl("да") if self.active else tl("нет"), len(self.timeline), len(self.tentative)),
-            tl("Подходящих треков: %d%s") % (self.engine.eligible_count, tl(" (всё новое прослушано — повторы)") if self.engine.exhausted else ""),
+            tl("Подходящих треков: %d%s") % (self.engine.eligible_count, tl(" (новые закончились — берутся слышанные раньше)") if self.engine.exhausted else ""),
             tl("Сообщений в памяти: %d") % len(self.catalog.memory),
             tl("Жанры определены: %d из %d%s") % (done, total, tl(" (идёт)") if self.genre_q.busy("genres") else ""),
             tl("Настроения: ") + self._mood_report(),

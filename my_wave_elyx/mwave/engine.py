@@ -535,6 +535,7 @@ class WaveEngine:
             self.session = {}
             self.recent = []
             self.session_played = set()
+            self.session_songs = set()
             self.skip_streak = 0
             self.skipped_recent = []
             self.skipped_tracks = []
@@ -736,6 +737,7 @@ class WaveEngine:
                 del self.recent[:-8]
             if tk:
                 self.session_played.add(tk)
+                self.session_songs.add(self._song_of(tk))
                 self.recent_tks.append(tk)
                 del self.recent_tks[:-REPEAT_GAP]
             self.cur_tk = tk or None
@@ -813,9 +815,39 @@ class WaveEngine:
         return not v.get("l") or v["l"] == lang
     def filter_ctx(self):
         return {"dur": bool(self.settings("duration_filter", True)), "mood": self.mood(), "vibe": self.vibe()}
+    def _song_of(self, tk):
+        tr = self._track_by_key(tk)
+        return same_song_key(tr.a, tr.t) if tr is not None else tk
+    def played_in_session(self, tr):
+        if tr.tk in self.session_played:
+            return True
+        if not self.session_songs:
+            return False
+        return same_song_key(tr.a, tr.t) in self.session_songs
+    def _song_index(self, items):
+        idx = getattr(self, "_song_idx", None)
+        if idx is None or idx[0] is not self.catalog.items:
+            m = {}
+            for tr in items:
+                m.setdefault(same_song_key(tr.a, tr.t), []).append(tr.tk)
+            idx = self._song_idx = (self.catalog.items, m)
+        return idx[1]
+    def _expand_played(self, items):
+        if not self.session_songs:
+            return
+        index = self._song_index(items)
+        with self.lock:
+            for sk in list(self.session_songs):
+                self.session_played.update(index.get(sk, ()))
+    def reset_played(self):
+        with self.lock:
+            cur = self.cur_tk
+            self.session_played = {cur} if cur else set()
+            self.session_songs = {self._song_of(cur)} if cur else set()
+            self.recent_tks = [cur] if cur else []
     def eligible(self, tr, allow_played, ctx=None, allow_session=False):
         ctx = ctx or self.filter_ctx()
-        if tr.tk in self.session_played and not allow_session:
+        if not allow_session and tr.tk in self.session_played:
             return False
         t = self.profile.track(tr.tk)
         if t and t.get("x"):
@@ -926,12 +958,13 @@ class WaveEngine:
                 items = list(self.catalog.items.values())
                 vec, norm = dict(self._sv_eff), self._sv_norm
             self._refresh_features(items)
+            self._expand_played(items)
             sim_map = self.similarity_map()
             taste, taste_k = self._taste_vector(now)
             blocks = {}
             best = {}
             stage = 0
-            for stage in range(3):
+            for stage in range(2):
                 best.clear()
                 for tr in items:
                     if not self.eligible(tr, stage >= 1, ctx, stage >= 2):
@@ -1009,6 +1042,7 @@ class WaveEngine:
             session = self.session
             gap = min(REPEAT_GAP, max(0, len(self.base_rank) - 1)) if self.repeating else 0
             blocked = set(self.recent_tks[-gap:]) if gap else ()
+            ex_songs = {self._song_of(t) for t in exclude_tks} if exclude_tks else ()
             for allow_same_artist in (False, True):
                 for source in sources:
                     pool = []
@@ -1018,7 +1052,7 @@ class WaveEngine:
                         tr = self.catalog.items.get(pk)
                         if tr is None or tr.tk in exclude_tks or tr.tk in blocked:
                             continue
-                        if tr.tk in self.session_played and not self.repeating:
+                        if self.played_in_session(tr) or (ex_songs and same_song_key(tr.a, tr.t) in ex_songs):
                             continue
                         if ready_only and not is_ready(pk):
                             continue

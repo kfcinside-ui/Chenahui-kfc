@@ -1277,22 +1277,14 @@ class WaveScreen:
             i = pos.get(k, random.randrange(len(bound)) - 1) + 1
             pos[k] = i
             fact = (bound[i % len(bound)], True)
-        else:
-            every = facts_all()
-            if every:
-                bag = p.__dict__.setdefault("_fact_bag", [])
-                if not bag:
-                    bag.extend(random.sample(range(len(every)), len(every)))
-                fact = (every[bag.pop()][1], False)
         p._fact_key, p._fact = key, fact
         return fact
     def _next_fact(self, artist, current):
         bound = facts_for(artist)
-        if len(bound) > 1:
-            i = (bound.index(current) + 1) % len(bound) if current in bound else 0
-            return bound[i], True
-        every = [t for _, t in facts_all() if t != current]
-        return (random.choice(every), False) if every else (current, current in bound)
+        if not bound:
+            return current, True
+        i = (bound.index(current) + 1) % len(bound) if current in bound else 0
+        return bound[i], True
     def _open_fact(self, artist):
         fact = getattr(self.p, "_fact", None)
         if fact is None:
@@ -1336,7 +1328,8 @@ class WaveScreen:
             more.setPadding(self.dp(24), 0, self.dp(24), 0)
             lp = self._llp(-2, self.dp(48), margins=(0, self.dp(22), 0, 0))
             lp.gravity = 1
-            box.addView(more, lp)
+            if len(facts_for(artist)) > 1:
+                box.addView(more, lp)
             state = {"text": fact[0], "bound": fact[1]}
 
             def show():
