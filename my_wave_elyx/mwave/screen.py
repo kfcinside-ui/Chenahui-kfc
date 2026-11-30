@@ -510,7 +510,7 @@ class WaveScreen:
         except Exception:
             return False
     def show(self, follow=False):
-        from android.widget import FrameLayout, ScrollView, LinearLayout
+        from android.widget import FrameLayout, LinearLayout
         from android.view import View, ViewGroup
         from org.telegram.messenger import AndroidUtilities
         reuse = self.root is not None
@@ -522,15 +522,15 @@ class WaveScreen:
             root.setBackgroundColor(jint(_sgn(SCREEN_BG)))
             root.setClickable(True)
             self._build_background(root)
-            scroll = ScrollView(self.ctx)
-            scroll.setVerticalScrollBarEnabled(False)
-            scroll.setOverScrollMode(2)
-            scroll.setFillViewport(True)
+            frame = FrameLayout(self.ctx)
+            frame.setClipToPadding(False)
+            frame.setClipChildren(False)
+            frame.setPadding(0, int(AndroidUtilities.statusBarHeight) + self.dp(8), 0, self._bottom_pad())
             content = LinearLayout(self.ctx)
             content.setOrientation(1)
             content.setClipToPadding(False)
             content.setClipChildren(False)
-            content.setPadding(self.dp(20), int(AndroidUtilities.statusBarHeight) + self.dp(8), self.dp(20), self._bottom_pad())
+            content.setPadding(self.dp(20), 0, self.dp(20), 0)
             for name in ("head", "vibes"):
                 box = LinearLayout(self.ctx)
                 box.setOrientation(1)
@@ -540,14 +540,17 @@ class WaveScreen:
                     box.setMinimumHeight(self.dp(self.HEAD_H))
                 content.addView(box, self._llp(-1, -2))
                 self.sec[name] = box
-            content.addView(View(self.ctx), self._llp(-1, 0, 1.0))
+            self._spacer = View(self.ctx)
+            content.addView(self._spacer, self._llp(-1, 0, 1.0))
             box = LinearLayout(self.ctx)
             box.setOrientation(1)
             content.addView(box, self._llp(-1, -2))
             self.sec["streak"] = box
-            scroll.addView(content, self._lp(-1, -2))
-            root.addView(scroll, self._lp(-1, -1))
+            frame.addView(content, self._lp(-1, -1, 80 | 3))
+            root.addView(frame, self._lp(-1, -1))
             self.root, self.content = root, content
+            self._fit_s, self._fit_n, self._fit_wait = 1.0, 0, False
+            self._fit_listen(content)
         root = self.root
         try:
             root.animate().cancel()
@@ -679,6 +682,66 @@ class WaveScreen:
         box = self.sec[name]
         box.removeAllViews()
         self._target = box
+    MIN_FIT = 0.5
+    def _fit_listen(self, content):
+        from java import jclass, dynamic_proxy
+        screen = self
+
+        class _Layout(dynamic_proxy(jclass("android.view.View$OnLayoutChangeListener"))):
+            def onLayoutChange(self, v, l, t, r, b, ol, ot, orr, ob):
+                if screen._fit_wait:
+                    return
+                screen._fit_wait = True
+
+                def go():
+                    screen._fit_wait = False
+                    screen._fit()
+                ui(go)
+        self._fit_keep = _Layout()
+        content.addOnLayoutChangeListener(self._fit_keep)
+    def _fit_need(self, content):
+        need = int(content.getPaddingTop()) + int(content.getPaddingBottom())
+        spacer = getattr(self, "_spacer", None)
+        for i in range(int(content.getChildCount())):
+            ch = content.getChildAt(i)
+            if ch is None or ch is spacer or int(ch.getVisibility()) == 8:
+                continue
+            lp = ch.getLayoutParams()
+            need += int(ch.getMeasuredHeight()) + int(getattr(lp, "topMargin", 0) or 0) + int(getattr(lp, "bottomMargin", 0) or 0)
+        return need
+    def _fit_plan(self, w, h, need, cap=None):
+        s = 1.0 if w <= 0 or h <= 0 or need <= h else max(self.MIN_FIT, h / float(need))
+        if cap is not None:
+            s = min(s, cap)
+        if s >= 1.0:
+            return -1, -1, 1.0
+        return int(round(w / s)), max(int(round(h / s)), int(need)), s
+    def _fit(self):
+        content = self.content
+        if content is None or not self.open:
+            return
+        frame = content.getParent()
+        if frame is None:
+            return
+        w = int(frame.getWidth()) - int(frame.getPaddingLeft()) - int(frame.getPaddingRight())
+        h = int(frame.getHeight()) - int(frame.getPaddingTop()) - int(frame.getPaddingBottom())
+        if w <= 0 or h <= 0:
+            return
+        lw, lh, s = self._fit_plan(w, h, self._fit_need(content), self._fit_s if self._fit_n else None)
+        lp = content.getLayoutParams()
+        same = int(lp.width) == lw and int(lp.height) == lh and abs(s - self._fit_s) < 0.005
+        if not same and lw > 0 and int(lp.width) > 0:
+            same = abs(int(lp.width) - lw) <= 1 and abs(int(lp.height) - lh) <= 1 and abs(s - self._fit_s) < 0.005
+        if same or self._fit_n >= 4:
+            return
+        self._fit_n += 1
+        self._fit_s = s
+        lp.width, lp.height = lw, lh
+        content.setPivotX(jfloat(0.0))
+        content.setPivotY(jfloat(float(lh if lh > 0 else h)))
+        content.setScaleX(jfloat(s))
+        content.setScaleY(jfloat(s))
+        content.setLayoutParams(lp)
     def refresh(self, force=False, reopen=False):
         if not self.open:
             return
@@ -689,6 +752,7 @@ class WaveScreen:
             return
         old = self.sig
         self.sig = sig
+        self._fit_n = 0
         self._recolor(_mood_color(self.p.engine))
         head = (sig[0], sig[1], sig[2], sig[3], sig[4], sig[5], sig[9], sig[10], sig[12])
         prev_head = self._head_sig
@@ -1196,8 +1260,9 @@ class WaveScreen:
         a, r = jarray(jint)([0, 0]), jarray(jint)([0, 0])
         anchor.getLocationInWindow(a)
         root.getLocationInWindow(r)
-        cx = int(a[0]) - int(r[0]) + int(anchor.getWidth()) // 2
-        cy = int(a[1]) - int(r[1]) + int(anchor.getHeight()) // 2
+        k = float(getattr(self, "_fit_s", 1.0) or 1.0)
+        cx = int(a[0]) - int(r[0]) + int(int(anchor.getWidth()) * k) // 2
+        cy = int(a[1]) - int(r[1]) + int(int(anchor.getHeight()) * k) // 2
         w, h = int(root.getWidth()), int(root.getHeight())
         rad = radius or (int(_m.hypot(max(cx, w - cx), max(cy, h - cy))) + self.dp(24))
         col = _mix(self.color if color is None else color, _sgn(0xFFFFFFFF), 0.22)
