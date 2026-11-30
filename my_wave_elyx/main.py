@@ -1041,10 +1041,7 @@ class MyWavePlugin(BasePlugin):
             self._genre_kick()
         self.index_q.submit("refresh", bg)
     def _index_depth(self):
-        try:
-            return INDEX_DEPTHS[int(self.get_setting("index_depth", DEFAULT_DEPTH))]
-        except Exception:
-            return INDEX_DEPTHS[DEFAULT_DEPTH]
+        return INDEX_ALL
     def _needs_deep(self, ch):
         if ch.get("ml"):
             return False
@@ -1068,9 +1065,6 @@ class MyWavePlugin(BasePlugin):
             self._refresh_settings()
             self._genre_kick()
         self.index_q.submit("deep", bg)
-    def _on_depth_changed(self, *args):
-        self._index_retry_at = 0.0
-        self._index_kick()
     def _mood_kick(self):
         if (self.moods.ready() and not self.moods.stale()) or time.time() < self._mood_retry_at:
             return
@@ -2591,8 +2585,6 @@ class MyWavePlugin(BasePlugin):
             rows.append(Text(text=str(ch_title(ch) or cid), subtext=sub, icon="msg_saved" if cid < 0 else "msg_channel",
                              on_click=lambda v, cid=cid: ui(lambda: self.ui_channel_dialog(cid))))
         rows += [
-            Selector(key="index_depth", text=tl("Глубина индексации канала"), default=DEFAULT_DEPTH,
-                     items=[str(d) + tl(" треков") for d in INDEX_DEPTHS], icon="msg_stats", on_change=self._on_depth_changed),
             Text(text=tl("Обновить все каналы"), on_click=lambda v: self.reindex_all()),
             Divider(text=tl("Каналы также добавляются через ⋮ → «Моя волна: источник» внутри канала. Наружу уходят только имена исполнителей и названия треков. Сообщения и чаты не передаются.")),
             Text(text=tl("Данные"), icon="msg_stats", subtext=tl("Статистика, диагностика, скрытые исполнители, сброс"),

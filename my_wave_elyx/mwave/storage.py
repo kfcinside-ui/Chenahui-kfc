@@ -310,6 +310,7 @@ class Catalog:
         self.by_tk = {}
         self.memory = OrderedDict()
         self.mem_lock = threading.Lock()
+        self._known = {}
         self.rebuild()
     @property
     def channels(self):
@@ -329,6 +330,7 @@ class Catalog:
         with self.jf.lock:
             self.channels.pop(str(int(cid)), None)
             self.jf.data["tracks"].pop(str(int(cid)), None)
+            self._known.pop(str(int(cid)), None)
             self.jf.touch()
         prefix = "%d:" % int(cid)
         with self.mem_lock:
@@ -340,8 +342,13 @@ class Catalog:
     def add_entries(self, cid, entries):
         added = 0
         with self.jf.lock:
-            lst = self.jf.data["tracks"].setdefault(str(int(cid)), [])
-            known = {int(e[0]) for e in lst}
+            key = str(int(cid))
+            lst = self.jf.data["tracks"].setdefault(key, [])
+            cache = self._known.get(key)
+            if cache is None or cache[0] is not lst or cache[1] != len(lst):
+                cache = [lst, len(lst), {int(e[0]) for e in lst}]
+                self._known[key] = cache
+            known = cache[2]
             for mid, m in entries:
                 mid = int(mid)
                 if mid in known:
@@ -349,6 +356,7 @@ class Catalog:
                 known.add(mid)
                 lst.append([mid, m.get("a", ""), m.get("t", ""), int(m.get("d", 0)), int(m.get("v", 0)), int(m.get("dt", 0))])
                 added += 1
+            cache[1] = len(lst)
             if added:
                 self.jf.touch()
         return added

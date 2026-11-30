@@ -41,7 +41,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.8"
+VERSION = "2.3.9"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -178,8 +178,7 @@ def format_duration(seconds):
         return tl("%d мин") % rest
     return tl("%d ч %d мин") % (hours, rest) if rest else tl("%d ч") % hours
 SKIP_THRESHOLDS = [0.15, 0.30, 0.50]
-INDEX_DEPTHS = [500, 1000, 2000, 11000, 20000]
-DEFAULT_DEPTH = 3
+INDEX_ALL = 1 << 30
 LFM_CREATE_URL = "https://www.last.fm/api/account/create"
 LFM_DEFAULT = True
 ALERT_LIKE, ALERT_DISLIKE, ALERT_BAN, ALERT_PANEL = range(7101, 7105)
@@ -466,8 +465,6 @@ EN = {
     "Музыка из ваших «Избранных» станет источником волны": "Music from your Saved Messages becomes a wave source",
     "%d треков": "%d tracks",
     "индексируется: %d из %d": "indexing: %d of %d",
-    "Глубина индексации канала": "Channel indexing depth",
-    " треков": " tracks",
     "Обновить все каналы": "Update all channels",
     "Каналы также добавляются через ⋮ → «Моя волна: источник» внутри канала. Наружу уходят только имена исполнителей и названия треков. Сообщения и чаты не передаются.":
         "You can also add channels via ⋮ → “My Wave: source” inside a channel. Only artist names and track titles leave your device. Messages and chats are never sent.",
@@ -1096,8 +1093,7 @@ __all__ = [
     'streak_tier',
     'format_duration',
     'SKIP_THRESHOLDS',
-    'INDEX_DEPTHS',
-    'DEFAULT_DEPTH',
+    'INDEX_ALL',
     'LFM_CREATE_URL',
     'LFM_DEFAULT',
     'ALERT_LIKE',
