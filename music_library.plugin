@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов кнопкой «+»\n• Слушать по порядку или вперемешку во встроенном плеере\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels with «+»\n• Play in order or shuffled in the built-in player\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.0.8"
+__version__ = "1.0.9"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -2440,8 +2440,6 @@ class MusicLibraryPlugin(BasePlugin):
     def track_object(self, track, done):
         acc = self.account()
         key = (str(track["u"]).lower(), int(track["m"]))
-        with self.msg_lock:
-            msg = self.msg_cache.get(key)
 
         def build(m):
             if isinstance(m, tuple):
@@ -2455,22 +2453,27 @@ class MusicLibraryPlugin(BasePlugin):
                 toast_err(tl("Не удалось загрузить трек"))
                 return
             ui(lambda: done(mo))
-        if msg is not None:
-            build(msg)
-            return
 
         def bg():
             try:
                 u = track["u"]
                 rec = self.channels.get(u) or {}
                 chat = self.tg.chat(acc, rec.get("id") or track.get("c"), u)
-                got = self.tg.messages(acc, chat, [int(track["m"])]) if chat is not None else []
-                got = [m for m in got if extract_meta(m)]
-                if not got:
+                if chat is None:
                     toast_err(tl("Не удалось загрузить трек"))
                     return
-                self.remember(u, got)
-                build(got[0])
+                mc = MessagesController.getInstance(acc)
+                ui(lambda: mc.putChat(chat, True))
+                with self.msg_lock:
+                    msg = self.msg_cache.get(key)
+                if msg is None:
+                    got = [m for m in self.tg.messages(acc, chat, [int(track["m"])]) if extract_meta(m)]
+                    if not got:
+                        toast_err(tl("Не удалось загрузить трек"))
+                        return
+                    self.remember(u, got)
+                    msg = got[0]
+                build(msg)
             except TgError as e:
                 mlog("track @%s: %s" % (track.get("u"), e.text))
                 toast_err(tl("Не удалось загрузить трек"))

@@ -92,7 +92,12 @@ class _LiteCtrl:
                 return
             except Exception:
                 log_exc("lite notify")
-        toast(text)
+        try:
+            from android.widget import Toast
+            Toast.makeText(self.act, str(text), 0).show()
+        except Exception:
+            log_exc("lite toast")
+            toast(text)
 
     def noforwards(self):
         try:
@@ -938,6 +943,53 @@ class PlayerSkinsPlugin(BasePlugin):
         if ctrl.actions is not None:
             ctrl.actions.forwardTo(mo, jlong(did), False)
             return True
+        return self._send_copy_direct(mo, did)
+
+    def _send_copy_direct(self, mo, did):
+        """Copies a music message to a chat through SendMessagesHelper.sendMessage(ArrayList, long, ...),
+        whichever overload this app version has. Used when no player is open."""
+        try:
+            from org.telegram.messenger import SendMessagesHelper
+            from java.lang import Boolean as JBool, Integer as JInt, Long as JLong, Object as JObject
+            from java.util import ArrayList
+            smh = SendMessagesHelper.getInstance(UserConfig.selectedAccount)
+            arr = ArrayList()
+            arr.add(mo)
+            methods = []
+            for m in smh.getClass().getMethods():
+                if str(m.getName()) != "sendMessage":
+                    continue
+                pt = [str(t.getName()) for t in m.getParameterTypes()]
+                if len(pt) >= 6 and pt[0] == "java.util.ArrayList" and pt[1] == "long":
+                    methods.append((len(pt), m, pt))
+            methods.sort(key=lambda x: x[0])
+            last = None
+            for _, m, pt in methods:
+                flags = [True, False, True]
+                vals = [arr, JLong.valueOf(int(did))]
+                ok = True
+                for name in pt[2:]:
+                    if name == "boolean":
+                        vals.append(JBool.valueOf(flags.pop(0) if flags else False))
+                    elif name == "int":
+                        vals.append(JInt.valueOf(0))
+                    elif name == "long":
+                        vals.append(JLong.valueOf(0))
+                    elif name.startswith("[") or name in ("float", "double", "short", "byte", "char"):
+                        ok = False
+                        break
+                    else:
+                        vals.append(None)
+                if not ok:
+                    continue
+                try:
+                    m.invoke(smh, jarray(JObject)(vals))
+                    return True
+                except Exception as e:
+                    last = e
+            log("send copy: no sendMessage overload worked (%d tried): %s" % (len(methods), str(last)[:160]))
+        except Exception:
+            log_exc("send copy direct")
         return False
 
     @_t("PlayerSkinsPlugin.add_to_playlist")
@@ -956,6 +1008,7 @@ class PlayerSkinsPlugin(BasePlugin):
             return True
         try:
             if not self._send_track_copy(ctrl, mo, did):
+                ctrl.bulletin(T("pl_fail") % title)
                 return False
             tracks[key] = int(time.time())
             self.playlists.save_async()
