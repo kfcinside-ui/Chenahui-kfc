@@ -22,7 +22,7 @@ from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaCon
 
 
 
-VERSION = "0.8.11"
+VERSION = "0.8.12"
 
 PKG = "com.exteragram.messenger.player"
 SHEET = PKG + ".MusicPlayerSheet"
@@ -145,6 +145,8 @@ STR = {
     "pl_added": ("Добавлено в «%s»", "Added to %s"),
     "pl_already": ("Трек уже добавлен в «%s»", "Already in %s"),
     "pl_fail": ("Не удалось добавить в «%s»", "Could not add to %s"),
+    "pl_track_removed": ("Убрано из «%s»", "Removed from %s"),
+    "pl_remove_fail": ("Не удалось убрать из «%s»", "Could not remove from %s"),
     "pl_tracks": ("%d треков", "%d songs"),
     "pl_pick_title": ("Выберите канал-плейлист", "Choose a channel playlist"),
     "pl_no_channels": ("Не найдено каналов с правом публикации", "No channels found where you can post"),

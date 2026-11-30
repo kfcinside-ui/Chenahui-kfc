@@ -1008,6 +1008,162 @@ class PlayerSkinsPlugin(BasePlugin):
             log_exc("send copy direct")
         return False
 
+    def remove_from_ml(self, ctrl, ml, mpl, cid, mid):
+        try:
+            res = ml.api_remove_track(mpl["id"], cid, mid)
+        except Exception:
+            log_exc("remove from music library")
+            res = None
+        if res == "removed":
+            ctrl.bulletin(T("pl_track_removed") % mpl["name"])
+        else:
+            ctrl.bulletin(T("pl_remove_fail") % mpl["name"])
+        return res
+
+    def remove_from_playlist(self, ctrl, pl, mo, done):
+        """Second tap on a channel playlist: deletes the track's copies from that channel."""
+        mo, key = self.track_key(mo)
+        if mo is None or key is None:
+            return
+        did = int(pl.get("did", 0))
+        title = str(pl.get("title") or did)
+        busy = self.__dict__.setdefault("_pl_busy", set())
+        if did in busy:
+            return
+        busy.add(did)
+
+        def finish(ok):
+            busy.discard(did)
+            if ok:
+                (pl.get("tracks") or {}).pop(key, None)
+                self.playlists.save_async()
+                ctrl.bulletin(T("pl_track_removed") % title)
+            else:
+                ctrl.bulletin(T("pl_remove_fail") % title)
+            try:
+                done(ok)
+            except Exception:
+                log_exc("remove done")
+
+        def delete_on_ui(mids):
+            ok = True
+            if mids:
+                ok = self._delete_channel_msgs(did, mids)
+            finish(ok)
+
+        def bg():
+            try:
+                mids = self._find_track_msgs(did, mo, key)
+            except Exception as e:
+                log("remove from playlist: search failed: %s" % str(e)[:160])
+                ui(lambda: finish(False))
+                return
+            ui(lambda: delete_on_ui(mids))
+        threading.Thread(target=bg, name="PlayerSkins-remove", daemon=True).start()
+
+    def _tl_call(self, req, timeout=15.0):
+        from client_utils import send_request
+        ev = threading.Event()
+        box = {}
+
+        def cb(res, err):
+            box["r"] = res
+            box["e"] = err
+            ev.set()
+        send_request(req, cb)
+        if not ev.wait(timeout):
+            raise RuntimeError("timeout")
+        err = box.get("e")
+        if err is not None:
+            raise RuntimeError(str(getattr(err, "text", "") or "error"))
+        return box.get("r")
+
+    def _find_track_msgs(self, did, mo, key):
+        """Ids of the messages in chat `did` that carry this track: same document, or same artist and title."""
+        from org.telegram.tgnet import TLRPC
+        from org.telegram.messenger import MessagesController, MessageObject
+        acc = UserConfig.selectedAccount
+        peer = MessagesController.getInstance(acc).getInputPeer(jlong(did))
+        doc = mo.getDocument()
+        doc_id = int(doc.id) if doc is not None else 0
+        title = str(mo.getMusicTitle() or "").strip()
+
+        def same(m):
+            try:
+                d = m.media.document
+                if doc_id and d is not None and int(d.id) == doc_id:
+                    return True
+            except Exception:
+                pass
+            try:
+                o = MessageObject(acc, m, False, False)
+                k = str(o.getMusicAuthor() or "").strip().lower() + "|" + str(o.getMusicTitle() or "").strip().lower()
+                return k == key
+            except Exception:
+                return False
+
+        for q, pages in ((title, 1), ("", 5)):
+            offset = 0
+            found = []
+            for _ in range(pages):
+                req = TLRPC.TL_messages_search()
+                req.peer = peer
+                req.q = q
+                req.filter = TLRPC.TL_inputMessagesFilterMusic()
+                req.limit = 100
+                req.offset_id = offset
+                res = self._tl_call(req)
+                msgs = []
+                lst = res.messages
+                for i in range(int(lst.size())):
+                    msgs.append(lst.get(i))
+                found += [int(m.id) for m in msgs if same(m)]
+                if len(msgs) < 100:
+                    break
+                offset = min(int(m.id) for m in msgs)
+            if found:
+                return found
+        return []
+
+    def _delete_channel_msgs(self, did, mids):
+        from org.telegram.messenger import MessagesController
+        from java.lang import Integer
+        from java.util import ArrayList
+        mc = MessagesController.getInstance(UserConfig.selectedAccount)
+        arr = ArrayList()
+        for m in mids:
+            arr.add(Integer(int(m)))
+        tries = (
+            lambda: mc.deleteMessages(arr, None, None, jlong(did), jint(0), True, jint(0)),
+            lambda: mc.deleteMessages(arr, None, None, jlong(did), True, False),
+            lambda: mc.deleteMessages(arr, None, None, jlong(did), True, jint(0)),
+        )
+        errors = []
+        for fn in tries:
+            try:
+                fn()
+                return True
+            except Exception as e:
+                errors.append(str(e)[:120])
+        try:
+            from org.telegram.tgnet import TLRPC
+            req = TLRPC.TL_channels_deleteMessages()
+            req.channel = mc.getInputChannel(jlong(-did))
+            for m in mids:
+                req.id.add(Integer(int(m)))
+            threading.Thread(target=lambda: self._safe_tl(req), name="PlayerSkins-delete", daemon=True).start()
+            return True
+        except Exception as e:
+            errors.append(str(e)[:120])
+        log("delete from playlist failed: " + " | ".join(errors))
+        return False
+
+    def _safe_tl(self, req):
+        try:
+            self._tl_call(req)
+        except Exception as e:
+            log("delete request: %s" % str(e)[:160])
+
     @_t("PlayerSkinsPlugin.add_to_playlist")
     def add_to_playlist(self, ctrl, pl, mo=None):
         mo, key = self.track_key(mo)
@@ -1216,6 +1372,14 @@ class PlayerSkinsPlugin(BasePlugin):
                 tracks = pl.get("tracks") or {}
                 in_pl = key in tracks
                 def on_pl_tap(set_checked, sub_tv, pl=pl):
+                    if key in (pl.get("tracks") or {}):
+                        def removed(ok, pl=pl, set_checked=set_checked, sub_tv=sub_tv):
+                            if ok:
+                                set_checked(False)
+                                if sub_tv is not None:
+                                    sub_tv.setText(T("pl_tracks") % len(pl.get("tracks") or {}))
+                        self.remove_from_playlist(ctrl, pl, own_mo, removed)
+                        return
                     if self.add_to_playlist(ctrl, pl, own_mo):
                         set_checked(True)
                         if sub_tv is not None:
@@ -1241,6 +1405,17 @@ class PlayerSkinsPlugin(BasePlugin):
                     count = {"n": len(mpl.get("tracks") or [])}
 
                     def on_ml_tap(set_checked, sub_tv, mpl=mpl, count=count):
+                        try:
+                            now_has = bool(cid) and bool(ml.api_has_track(mpl["id"], cid, mid))
+                        except Exception:
+                            now_has = False
+                        if now_has and hasattr(ml, "api_remove_track"):
+                            if self.remove_from_ml(ctrl, ml, mpl, cid, mid) == "removed":
+                                set_checked(False)
+                                count["n"] = max(0, count["n"] - 1)
+                                if sub_tv is not None:
+                                    sub_tv.setText(T("pl_ml_sub") % count["n"])
+                            return
                         res = self.add_to_ml(ctrl, ml, mpl, own_mo)
                         if res in ("added", "exists"):
                             set_checked(True)

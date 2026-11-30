@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов кнопкой «+»\n• Слушать по порядку или вперемешку во встроенном плеере\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels with «+»\n• Play in order or shuffled in the built-in player\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.0.9"
+__version__ = "1.0.10"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -1874,6 +1874,26 @@ class MusicLibraryPlugin(BasePlugin):
         self.save_soon()
         self.changed()
         return "added"
+
+    def api_remove_track(self, lid, cid, mid):
+        x = self.library.get_list(lid)
+        if x is None:
+            return "missing"
+        cid, mid = int(cid), int(mid)
+        hit = []
+        for t in x["tracks"]:
+            if int(t["m"]) != mid:
+                continue
+            c = int(t.get("c") or 0) or int((self.channels.get(t["u"]) or {}).get("id") or 0)
+            if c == cid:
+                hit.append(t["u"])
+        if not hit:
+            return "missing"
+        for u in hit:
+            self.library.remove_track(lid, u, mid)
+        self.save_soon()
+        self.changed()
+        return "removed"
 
     def api_has_track(self, lid, cid, mid):
         x = self.library.get_list(lid)
