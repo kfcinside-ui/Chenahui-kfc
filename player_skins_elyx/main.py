@@ -31,8 +31,85 @@ from pskins.lyrics import *  # noqa
 from pskins.skins import *  # noqa
 from pskins.ctrl import *  # noqa
 
+__id__ = "player_skins"
+
 
 # ---------------------------------------------------------------- plugin
+
+def theme_sheet_colors():
+    """Colors of the current Telegram theme for sheets opened outside the player."""
+    def col(name, fallback):
+        try:
+            from org.telegram.ui.ActionBar import Theme
+            return sgn(int(Theme.getColor(getattr(Theme, name))))
+        except Exception:
+            return rgb(fallback)
+    bg = col("key_dialogBackground", 0x1C1C1E)
+    fg = col("key_dialogTextBlack", 0xFFFFFF)
+    return {
+        "bg": bg,
+        "fg": fg,
+        "sub": col("key_dialogTextGray3", 0x8E8E93),
+        "box": mix(bg, fg, 0.08),
+        "accent": col("key_windowBackgroundWhiteBlueText", 0x4FA3F7),
+        "ink": col("key_featuredStickers_buttonText", 0xFFFFFF),
+    }
+
+
+class _LiteCtrl:
+    """Stand-in for the player controller when the «Save to» sheet is opened outside the player."""
+    def __init__(self, plugin, act, mo, notify=None):
+        self.p = plugin
+        self.act = act
+        self.mo = mo
+        self.notify = notify
+        self.pal = {}
+        self.actions = None
+        self.sheet = None
+
+    def bind_sheet(self, sheet):
+        self.sheet = sheet
+
+    def activity(self):
+        return self.act
+
+    def font(self, weight):
+        return self.p.fonts.get(SpotifySkin.FONT, weight, self.p.fonts_enabled())
+
+    def bulletin(self, text):
+        sheet = self.sheet
+        try:
+            if sheet is not None and sheet.isShowing():
+                from org.telegram.ui.Components import BulletinFactory
+                from org.telegram.messenger import R as R_tg
+                BulletinFactory.of(sheet.getContainer(), None).createSimpleBulletin(R_tg.raw.info, text).show()
+                return
+        except Exception:
+            log_exc("lite bulletin")
+        if self.notify is not None:
+            try:
+                self.notify(text)
+                return
+            except Exception:
+                log_exc("lite notify")
+        toast(text)
+
+    def noforwards(self):
+        try:
+            if bool(getattr(self.mo.messageOwner, "noforwards", False)):
+                return True
+            did = int(self.mo.getDialogId())
+            if did < 0:
+                from org.telegram.messenger import MessagesController
+                chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(A.Long.valueOf(-did))
+                return bool(chat is not None and getattr(chat, "noforwards", False))
+        except Exception:
+            log_exc("lite noforwards")
+        return False
+
+    def update_state(self):
+        pass
+
 
 class PlayerSkinsPlugin(BasePlugin):
     def set_setting(self, key, value, *a, **kw):
@@ -864,8 +941,8 @@ class PlayerSkinsPlugin(BasePlugin):
         return False
 
     @_t("PlayerSkinsPlugin.add_to_playlist")
-    def add_to_playlist(self, ctrl, pl):
-        mo, key = self.track_key()
+    def add_to_playlist(self, ctrl, pl, mo=None):
+        mo, key = self.track_key(mo)
         if mo is None or key is None:
             return False
         if ctrl.noforwards():
@@ -889,12 +966,13 @@ class PlayerSkinsPlugin(BasePlugin):
             return False
 
     @_t("PlayerSkinsPlugin.show_playlist_sheet")
-    def show_playlist_sheet(self, ctrl):
-        mo, key = self.track_key()
+    def show_playlist_sheet(self, ctrl, mo=None, style=None, colors=None):
+        own_mo = mo
+        mo, key = self.track_key(mo)
         if mo is None:
             return
         act = ctrl.activity()
-        style = self.style()
+        style = self.style() if style is None else style
         pal = ctrl.pal or {}
         is_ya = (style == STYLE_YANDEX)
         is_sc = (style == STYLE_SOUNDCLOUD)
@@ -907,10 +985,20 @@ class PlayerSkinsPlugin(BasePlugin):
         fav_col = rgb(0xFF4E33) if is_ya else (rgb(0xFF5500) if is_sc else rgb(0x5E4AE3))
         fav_title = T("pl_ya_fav") if is_ya else T("pl_liked")
         new_title = T("pl_ya_new") if is_ya else (T("pl_sc_new") if is_sc else T("pl_new"))
+        check_ink = None
+        if colors:
+            bg_col = colors.get("bg", bg_col)
+            fg_col = colors.get("fg", fg_col)
+            sub_col = colors.get("sub", sub_col)
+            box_col = colors.get("box", box_col)
+            accent_col = colors.get("accent", accent_col)
+            check_ink = colors.get("ink")
         try:
             from org.telegram.ui.ActionBar import BottomSheet
             from android.widget import ScrollView
             sheet = BottomSheet(act, False)
+            if hasattr(ctrl, "bind_sheet"):
+                ctrl.bind_sheet(sheet)
             root = A.LinearLayout(act)
             root.setOrientation(1)
             root.setPadding(0, P(10), 0, P(18))
@@ -924,7 +1012,7 @@ class PlayerSkinsPlugin(BasePlugin):
 
             def open_new_pl():
                 sheet.dismiss()
-                ui(lambda: self.show_channel_picker(act, on_added=lambda: self.show_playlist_sheet(ctrl)), 150)
+                ui(lambda: self.show_channel_picker(act, on_added=lambda: self.show_playlist_sheet(ctrl, own_mo, style, colors)), 150)
 
             if is_ya:
                 htitle = A.TextView(act)
@@ -959,7 +1047,7 @@ class PlayerSkinsPlugin(BasePlugin):
                 htitle.setText(T("pl_title"))
                 htitle.setTextSize(SP, F(19))
                 htitle.setTypeface(ctrl.font(700))
-                htitle.setTextColor(jint(WHITE))
+                htitle.setTextColor(jint(fg_col))
                 hdr.addView(htitle, A.LinearLayout.LayoutParams(0, -2, F(1.0)))
                 new_btn = A.TextView(act)
                 new_btn.setText(T("pl_new"))
@@ -1021,7 +1109,7 @@ class PlayerSkinsPlugin(BasePlugin):
                         return
                     mark.setVisibility(VISIBLE)
                     if is_on:
-                        mark.setImageBitmap(icon_bitmap("check_circle", P(26), accent_col))
+                        mark.setImageBitmap(icon_bitmap("check_circle", P(26), accent_col, check_ink))
                     else:
                         mark.setImageBitmap(icon_bitmap("plus_circle" if not is_ya else "plus_circle", P(26), with_alpha(fg_col, 0.7)))
                 set_checked(checked)
@@ -1030,9 +1118,9 @@ class PlayerSkinsPlugin(BasePlugin):
                 return row
 
             def on_liked_tap(set_checked, sub_tv):
-                self.toggle_like(ctrl)
+                self.toggle_like(ctrl, own_mo)
                 ui(ctrl.update_state, 50)
-                now_liked = self.is_liked()
+                now_liked = self.is_liked(own_mo)
                 set_checked(now_liked)
                 if sub_tv is not None:
                     sub_tv.setText(T("pl_liked_sub_on") if now_liked else T("pl_liked_sub_off"))
@@ -1047,7 +1135,7 @@ class PlayerSkinsPlugin(BasePlugin):
             if is_ya or is_sc:
                 add_new_row()
 
-            liked_now = self.is_liked()
+            liked_now = self.is_liked(own_mo)
             lst.addView(make_row(
                 "heart", fav_col, WHITE, fav_title,
                 None if (is_ya or is_sc) else (T("pl_liked_sub_on") if liked_now else T("pl_liked_sub_off")),
@@ -1059,7 +1147,7 @@ class PlayerSkinsPlugin(BasePlugin):
                 tracks = pl.get("tracks") or {}
                 in_pl = key in tracks
                 def on_pl_tap(set_checked, sub_tv, pl=pl):
-                    if self.add_to_playlist(ctrl, pl):
+                    if self.add_to_playlist(ctrl, pl, own_mo):
                         set_checked(True)
                         if sub_tv is not None:
                             sub_tv.setText(T("pl_tracks") % len(pl.get("tracks") or {}))
@@ -1084,7 +1172,7 @@ class PlayerSkinsPlugin(BasePlugin):
                     count = {"n": len(mpl.get("tracks") or [])}
 
                     def on_ml_tap(set_checked, sub_tv, mpl=mpl, count=count):
-                        res = self.add_to_ml(ctrl, ml, mpl)
+                        res = self.add_to_ml(ctrl, ml, mpl, own_mo)
                         if res in ("added", "exists"):
                             set_checked(True)
                         if res == "added":
@@ -1145,6 +1233,26 @@ class PlayerSkinsPlugin(BasePlugin):
             log_exc("mywave lookup")
         return None
 
+    def _is_playing(self, mo):
+        cur = playing()
+        if cur is None or mo is None:
+            return False
+        try:
+            return int(cur.getDialogId()) == int(mo.getDialogId()) and int(cur.getId()) == int(mo.getId())
+        except Exception:
+            return False
+
+    def api_save_sheet(self, act, mo, notify=None):
+        """«Save to» sheet for any music message, used by Music Library's «+»."""
+        if mo is None or act is None:
+            return False
+        try:
+            self.show_playlist_sheet(_LiteCtrl(self, act, mo, notify), mo, STYLE_SPOTIFY, theme_sheet_colors())
+            return True
+        except Exception:
+            log_exc("api save sheet")
+            return False
+
     @_t("PlayerSkinsPlugin.music_library")
     def music_library(self):
         try:
@@ -1188,8 +1296,8 @@ class PlayerSkinsPlugin(BasePlugin):
             return 0, 0
 
     @_t("PlayerSkinsPlugin.add_to_ml")
-    def add_to_ml(self, ctrl, ml, mpl):
-        mo = playing()
+    def add_to_ml(self, ctrl, ml, mpl, mo=None):
+        mo = mo if mo is not None else playing()
         cid, mid = self._ml_ids(mo) if mo is not None else (0, 0)
         if not cid:
             ctrl.bulletin(T("pl_ml_channel_only"))
@@ -1219,8 +1327,8 @@ class PlayerSkinsPlugin(BasePlugin):
         return res
 
     @_t("PlayerSkinsPlugin.track_key")
-    def track_key(self):
-        mo = playing()
+    def track_key(self, mo=None):
+        mo = mo if mo is not None else playing()
         if mo is None:
             return None, None
         title = str(mo.getMusicTitle() or "")
@@ -1228,9 +1336,9 @@ class PlayerSkinsPlugin(BasePlugin):
         return mo, (artist.strip().lower() + "|" + title.strip().lower())
 
     @_t("PlayerSkinsPlugin.is_liked")
-    def is_liked(self):
+    def is_liked(self, mo=None):
         try:
-            mo, key = self.track_key()
+            mo, key = self.track_key(mo)
             if mo is None:
                 return False
             wave = self.mywave()
@@ -1256,13 +1364,17 @@ class PlayerSkinsPlugin(BasePlugin):
             self.saved.save_async()
 
     @_t("PlayerSkinsPlugin.toggle_like")
-    def toggle_like(self, ctrl):
-        mo, key = self.track_key()
+    def toggle_like(self, ctrl, mo=None):
+        other = mo is not None and not self._is_playing(mo)
+        mo, key = self.track_key(mo)
         if mo is None:
             return
         wave = self.mywave()
-        if wave is not None:
+        if wave is not None and not other:
             wave.action_like()
+            return
+        if wave is not None and hasattr(wave, "api_toggle_like"):
+            wave.api_toggle_like(str(mo.getMusicAuthor() or ""), str(mo.getMusicTitle() or ""))
             return
         if key in self.likes.data:
             del self.likes.data[key]
@@ -1271,10 +1383,13 @@ class PlayerSkinsPlugin(BasePlugin):
             self.likes.data[key] = int(time.time())
             saved = False
             try:
-                if ctrl.actions is not None and not ctrl.noforwards():
+                if not ctrl.noforwards():
                     me = int(UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId())
-                    ctrl.actions.forwardTo(mo, jlong(me), False)
-                    saved = True
+                    if ctrl.actions is not None and not other:
+                        ctrl.actions.forwardTo(mo, jlong(me), False)
+                        saved = True
+                    else:
+                        saved = self._send_track_copy(ctrl, mo, me)
             except Exception:
                 log_exc("save to saved messages")
             ctrl.bulletin(T("saved") if saved else T("liked"))

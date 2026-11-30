@@ -1592,19 +1592,26 @@ class MyWavePlugin(BasePlugin):
         if not meta:
             toast_err(tl("Сейчас не играет музыка"))
             return
-        tk, ak = track_key(meta["a"], meta["t"]), artist_key(meta["a"])
+        self._toggle_like(meta["a"], meta["t"], mo)
+    def api_toggle_like(self, artist, title):
+        if not title:
+            return False
+        return self._toggle_like(str(artist or ""), str(title), None)
+    def _toggle_like(self, artist, title, mo):
+        tk, ak = track_key(artist, title), artist_key(artist)
         if self.profile.is_liked(tk):
-            self.profile.record(tk, ak, meta["a"], meta["t"], "unlike")
+            self.profile.record(tk, ak, artist, title, "unlike")
             self.engine.on_feedback(tk, ak, "unlike", False)
             toast_info(tl("Убрано из «Нравится»"))
-            return
-        self.profile.record(tk, ak, meta["a"], meta["t"], "like")
-        self.engine.on_feedback(tk, ak, "like", self.active and self._is_wave_key(mo_key(mo)))
-        toast_ok(tl("Нравится: %s") % meta["t"])
+            return False
+        self.profile.record(tk, ak, artist, title, "like")
+        self.engine.on_feedback(tk, ak, "like", self.active and mo is not None and self._is_wave_key(mo_key(mo)))
+        toast_ok(tl("Нравится: %s") % title)
         if ak and not self.sim.has_similar(ak):
-            self.net_q.submit("sim_" + ak, lambda: self._safe_net(lambda: self.sim.fetch_similar(meta["a"])))
+            self.net_q.submit("sim_" + ak, lambda: self._safe_net(lambda: self.sim.fetch_similar(artist)))
         if self.active:
             self._invalidate_tentative()
+        return True
     def seek_to(self, frac):
         mc = MediaController.getInstance()
         mo = mc.getPlayingMessageObject()
