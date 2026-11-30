@@ -67,7 +67,6 @@ def wave_asset(name):
 WAVE_ASSETS = ["wave/" + n for n in (
     "bg_smoke_a.webp", "bg_smoke_b.webp", "spark.png", "bubble.png", "plate_deep.png", "vdome_body.png", "vdome_sheen.png",
     "glyph_any.png")]
-PHRASES = []
 MOOD_COLORS = {None: 0xFFB9BECB, "Грустное": 0xFF4A5CFF, "Бодрое": 0xFFFF7A1A, "Спокойное": 0xFF14BEC8, "Мрачное": 0xFF8A2EC0}
 SCREEN_BG = 0xFF06060A
 ABYSS_INK, ABYSS_HI, ABYSS_DIM = 0xFF4E9CCB, 0xFF7DBDE3, 0xFF56778C
@@ -1242,8 +1241,9 @@ class WaveScreen:
         elif sig[0] and sig[2]:
             v = vibe_parse(sig[10])
             vibe_line = vibe_name(v, self.p._vibe_artist_name(v)) if sig[10] else tl("Моя волна")
-            if PHRASES:
-                one, two = self._phrase((sig[2], sig[3])), vibe_line
+            fact = self._fact_now(sig[2], sig[3])
+            if fact is not None:
+                one, two = fact_teaser(fact[0]), vibe_line
             else:
                 one, two = vibe_line, tl("Вайб волны — листайте ниже")
         else:
@@ -1261,13 +1261,103 @@ class WaveScreen:
         col.addView(self._text(one, 15, _with_alpha(0xFFFFFFFF, 0.92), "medium", center=True, lines=2), self._llp(-1, -2))
         col.addView(self._text(two, 14, _with_alpha(0xFFFFFFFF, 0.55), "medium", center=True), self._llp(-1, -2, margins=(0, self.dp(3), 0, 0)))
         row.addView(col, self._lp(-1, -2, 16, (self.dp(40), 0, self.dp(8), 0)))
+        if sig[0] and sig[2] and self.p.catalog.channels and getattr(self.p, "_fact", None) is not None:
+            self._click(row, lambda: self._open_fact(sig[2]), refresh=False)
         self._add(row, h=self.dp(self.HINT_H), top=16 if not (sig[0] and sig[2]) else 16 + self.LOWER)
-    def _phrase(self, key):
+    def _fact_now(self, artist, title):
         p = self.p
-        if getattr(p, "_phrase_key", None) != key:
-            p._phrase_key = key
-            p._phrase_i = (getattr(p, "_phrase_i", -1) + 1) % len(PHRASES)
-        return tl(PHRASES[getattr(p, "_phrase_i", 0) % len(PHRASES)])
+        key = (artist, title)
+        if getattr(p, "_fact_key", None) == key:
+            return p._fact
+        bound = facts_for(artist)
+        fact = None
+        if bound:
+            pos = p.__dict__.setdefault("_fact_pos", {})
+            k = norm_text(artist)
+            i = pos.get(k, random.randrange(len(bound)) - 1) + 1
+            pos[k] = i
+            fact = (bound[i % len(bound)], True)
+        else:
+            every = facts_all()
+            if every:
+                bag = p.__dict__.setdefault("_fact_bag", [])
+                if not bag:
+                    bag.extend(random.sample(range(len(every)), len(every)))
+                fact = (every[bag.pop()][1], False)
+        p._fact_key, p._fact = key, fact
+        return fact
+    def _next_fact(self, artist, current):
+        bound = facts_for(artist)
+        if len(bound) > 1:
+            i = (bound.index(current) + 1) % len(bound) if current in bound else 0
+            return bound[i], True
+        every = [t for _, t in facts_all() if t != current]
+        return (random.choice(every), False) if every else (current, current in bound)
+    def _open_fact(self, artist):
+        fact = getattr(self.p, "_fact", None)
+        if fact is None:
+            return
+        try:
+            from org.telegram.ui.ActionBar import BottomSheet
+            from android.widget import LinearLayout, ScrollView, ImageView
+            from android.view import View
+            frag = get_last_fragment()
+            act = frag.getParentActivity() if frag is not None else None
+            if act is None:
+                act = self.ctx
+            box = LinearLayout(act)
+            box.setOrientation(1)
+            box.setPadding(self.dp(22), self.dp(10), self.dp(22), self.dp(26))
+            grip = View(act)
+            grip.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.22), self.dp(2)))
+            lp = self._llp(self.dp(36), self.dp(4), margins=(0, 0, 0, self.dp(16)))
+            lp.gravity = 1
+            box.addView(grip, lp)
+            head = LinearLayout(act)
+            head.setOrientation(0)
+            head.setGravity(16)
+            spark = wave_asset("spark.png")
+            if spark is not None:
+                iv = ImageView(act)
+                iv.setScaleType(ImageView.ScaleType.FIT_XY)
+                iv.setImageBitmap(spark)
+                head.addView(iv, self._llp(self.dp(40), self.dp(40), margins=(-self.dp(8), 0, self.dp(4), 0)))
+            label = self._text("", 15, _with_alpha(0xFFFFFFFF, 0.6), "medium")
+            head.addView(label, self._llp(0, -2, 1.0))
+            box.addView(head, self._llp(-1, -2))
+            body = self._text("", 19, _sgn(0xFFFFFFFF), "medium", lines=14)
+            try:
+                body.setLineSpacing(jfloat(0.0), jfloat(1.15))
+            except Exception:
+                pass
+            box.addView(body, self._llp(-1, -2, margins=(0, self.dp(12), 0, 0)))
+            more = self._text(tl("Ещё факт"), 16, _sgn(0xFFFFFFFF), "medium", center=True)
+            more.setBackground(self._round(_with_alpha(0xFFFFFFFF, 0.1), self.dp(24)))
+            more.setPadding(self.dp(24), 0, self.dp(24), 0)
+            lp = self._llp(-2, self.dp(48), margins=(0, self.dp(22), 0, 0))
+            lp.gravity = 1
+            box.addView(more, lp)
+            state = {"text": fact[0], "bound": fact[1]}
+
+            def show():
+                label.setText(artist if state["bound"] else tl("Случайный факт"))
+                body.setText(state["text"])
+
+            def another():
+                state["text"], state["bound"] = self._next_fact(artist, state["text"])
+                show()
+            show()
+            self._click(more, another, refresh=False)
+            scroll = ScrollView(act)
+            scroll.addView(box)
+            scroll.setBackground(self._round(_sgn(0xFF0B0B0F), self.dp(24)))
+            b = BottomSheet.Builder(act)
+            b.setCustomView(scroll)
+            b.setApplyTopPadding(False)
+            b.setApplyBottomPadding(False)
+            self._fact_sheet = b.show()
+        except Exception:
+            wlog_exc("fact sheet")
     def _pulse(self, view):
         from android.animation import ObjectAnimator, ValueAnimator
         from android.view.animation import AccelerateDecelerateInterpolator
@@ -2165,5 +2255,4 @@ __all__ = [
     'WaveScreen',
     'wave_asset',
     'WAVE_ASSETS',
-    'PHRASES',
 ]

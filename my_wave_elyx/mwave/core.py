@@ -41,7 +41,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.2"
+VERSION = "2.3.3"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -681,7 +681,7 @@ def classify_outcome(reason, progress, listened, threshold):
     return "none"
 
 
-EN.update({" (готовый)": " (reused)", "Ассеты": "Assets", "нет: %s": "no: %s", "Экран волны": "Wave screen",
+EN.update({"Случайный факт": "Random fact", "Ещё факт": "Another fact", " (готовый)": " (reused)", "Ассеты": "Assets", "нет: %s": "no: %s", "Экран волны": "Wave screen",
            "Экран волны не открылся: %s": "The wave screen did not open: %s",
            "панель вкладок не на экране — открыта панель": "the tab bar is not on screen, the panel was opened"})
 
@@ -707,6 +707,60 @@ def elyx_asset(name):
     except Exception:
         pass
     return None, bytes(asset.content_bytes())
+
+
+
+_FACTS = None
+_FACT_RE = re.compile(r'^"(.+)"\s*-\s*при ключевом слове:\s*(.+?)\s*$')
+
+
+def parse_facts(text):
+    out = []
+    for line in (text or "").splitlines():
+        m = _FACT_RE.match(line.strip())
+        if not m:
+            continue
+        keys = tuple(k for k in (norm_text(x) for x in m.group(2).split("/")) if k)
+        if keys:
+            out.append((keys, m.group(1).strip()))
+    return out
+
+
+def facts_all():
+    global _FACTS
+    if _FACTS is None:
+        out = []
+        try:
+            path, data = elyx_asset("facts.md")
+            if path:
+                with open(path, encoding="utf-8") as f:
+                    out = parse_facts(f.read())
+            else:
+                out = parse_facts(data.decode("utf-8"))
+        except Exception:
+            wlog_exc("facts")
+        _FACTS = out
+    return _FACTS
+
+
+def facts_for(artist):
+    parts = {norm_text(x) for x in _ARTIST_SPLIT.split(artist or "") if x and x.strip()}
+    parts.add(norm_text(artist))
+    parts.discard("")
+
+    def hit(k):
+        return any(p == k or p.startswith(k + " ") or p.endswith(" " + k) for p in parts)
+    return [t for keys, t in facts_all() if any(hit(k) for k in keys)]
+
+
+def fact_teaser(text, limit=70):
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    sp = cut.rfind(" ")
+    if sp > limit * 0.6:
+        cut = cut[:sp]
+    return cut.rstrip(" ,.:;—–-") + "…"
 
 
 def asset_bitmap(name):
@@ -1067,6 +1121,10 @@ __all__ = [
     'has_cyrillic',
     '_latin',
     'same_artist',
+    'parse_facts',
+    'facts_all',
+    'facts_for',
+    'fact_teaser',
     '_clean_title',
     'same_title',
     '_CHANNEL_RE',
