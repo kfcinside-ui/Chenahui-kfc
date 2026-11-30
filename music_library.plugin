@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов кнопкой «+»\n• Слушать по порядку или вперемешку во встроенном плеере\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels with «+»\n• Play in order or shuffled in the built-in player\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.0.5"
+__version__ = "1.0.6"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -24,7 +24,7 @@ from ui.bulletin import BulletinHelper
 from ui.alert import AlertDialogBuilder
 from file_utils import get_plugins_dir, ensure_dir_exists
 from java import jfloat, jint, jlong, jarray
-from java.lang import Integer, Long
+from java.lang import Integer, Long, Boolean
 from java.util import ArrayList, Locale
 from org.telegram.tgnet import TLRPC
 from org.telegram.messenger import (
@@ -36,6 +36,7 @@ from org.telegram.messenger import (
     MessageObject,
     MessagesController,
     MessagesStorage,
+    NotificationCenter,
     UserConfig,
 )
 
@@ -49,6 +50,12 @@ PLAY_WINDOW = 100
 DEEP_PAGES = 60
 
 EN = {
+    "Скрыть каналы библиотеки из чатов": "Hide library channels from chats",
+    "Каналы из «Моей библиотеки» не показываются в списке чатов на этом телефоне. В Music Library они остаются": "Channels from «My library» are not shown in the chat list on this phone. They stay in Music Library",
+    "Скрытие из чатов: %s": "Hidden from chats: %s",
+    "выкл": "off",
+    "вкл, скрыто каналов: %d": "on, channels hidden: %d",
+    "не работает (%s)": "not working (%s)",
     "Каталог": "Catalog",
     "Моя библиотека": "My library",
     "Поиск": "Search",
@@ -646,6 +653,7 @@ class Channels:
 class Library:
     def __init__(self, jf):
         self.jf = jf
+        self.on_live = None
         jf.data.setdefault("live", [])
         jf.data.setdefault("lists", [])
     def live(self):
@@ -657,10 +665,14 @@ class Library:
             if not self.has_live(u):
                 self.jf.data["live"].insert(0, u)
                 self.jf.touch()
+        if self.on_live is not None:
+            self.on_live()
     def remove_live(self, u):
         with self.jf.lock:
             self.jf.data["live"] = [x for x in self.jf.data["live"] if x.lower() != u.lower()]
             self.jf.touch()
+        if self.on_live is not None:
+            self.on_live()
     def lists(self):
         return list(self.jf.data["lists"])
     def get_list(self, lid):
@@ -768,6 +780,22 @@ class _BackHook(MethodHook):
                 param.setResult(None)
         except Exception:
             mlog_exc("back")
+
+
+class _DialogsHook(MethodHook):
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+    def after_hooked_method(self, param):
+        if not self.plugin.hide_on:
+            return
+        try:
+            out = self.plugin.filter_dialogs(param)
+            if out is not None:
+                param.setResult(out)
+        except Exception as e:
+            self.plugin.hide_error = str(e)[:80]
+            mlog_exc("dialogs")
 
 
 KINDS = ("head", "action", "chan", "list", "track", "sugg", "empty")
@@ -1703,6 +1731,9 @@ class MusicLibraryPlugin(BasePlugin):
         self._log_saved = _LOG[-1] if _LOG else None
         self.channels = Channels(self.f_channels)
         self.library = Library(self.f_library)
+        self.library.on_live = self._live_changed
+        self.hide_on = bool(self.get_setting("hide_chats", False))
+        self.hide_error = ""
         self.tg = TgApi()
         self.net = TaskRunner("net")
         self.index_q = TaskRunner("index")
@@ -1721,6 +1752,9 @@ class MusicLibraryPlugin(BasePlugin):
 
     def on_plugin_unload(self):
         self._stop.set()
+        if self.hide_on:
+            self.hide_on = False
+            self._reload_chats()
         for r in (getattr(self, "net", None), getattr(self, "index_q", None)):
             if r is not None:
                 r.stop()
@@ -1741,6 +1775,82 @@ class MusicLibraryPlugin(BasePlugin):
             self.hook_method(m, _BackHook(self))
         except Exception:
             mlog_exc("back hook")
+        try:
+            from java.lang import Class
+            cls = Class.forName("org.telegram.ui.DialogsActivity", False, ApplicationLoader.applicationContext.getClassLoader())
+            m = cls.getDeclaredMethod("getDialogsArray", Integer.TYPE, Integer.TYPE, Integer.TYPE, Boolean.TYPE)
+            m.setAccessible(True)
+            self.hook_method(m, _DialogsHook(self))
+        except Exception as e:
+            self.hide_error = "hook: " + str(e)[:80]
+            mlog_exc("dialogs hook")
+        if self.hide_on:
+            self._reload_chats()
+
+    def hidden_ids(self):
+        out = []
+        for u in self.library.live():
+            cid = int((self.channels.get(u) or {}).get("id") or 0)
+            if cid > 0:
+                out.append(cid)
+        return out
+
+    def filter_dialogs(self, param):
+        ids = self.hidden_ids()
+        if not ids:
+            return None
+        args = param.args
+        if int(args[1]) not in (0, 7, 8):
+            return None
+        try:
+            if int(param.thisObject.getType()) != 0:
+                return None
+        except Exception:
+            pass
+        res = param.getResult()
+        if res is None or res.isEmpty():
+            return None
+        mc = MessagesController.getInstance(int(args[0]))
+        drop = ArrayList()
+        for cid in ids:
+            d = mc.dialogs_dict.get(-cid)
+            if d is not None and res.contains(d):
+                drop.add(d)
+        if drop.isEmpty():
+            return None
+        out = ArrayList(res)
+        out.removeAll(drop)
+        return out
+
+    def hidden_now(self):
+        n = 0
+        try:
+            mc = MessagesController.getInstance(self.account())
+            for cid in self.hidden_ids():
+                if mc.dialogs_dict.get(-cid) is not None:
+                    n += 1
+        except Exception:
+            pass
+        return n
+
+    def _reload_chats(self):
+        def go():
+            for acc in range(UserConfig.MAX_ACCOUNT_COUNT):
+                try:
+                    if UserConfig.getInstance(acc).isClientActivated():
+                        NotificationCenter.getInstance(acc).postNotificationName(NotificationCenter.dialogsNeedReload)
+                except Exception:
+                    mlog_exc("reload chats")
+        ui(go)
+
+    def _on_hide(self, value):
+        self.hide_on = bool(value)
+        self.hide_error = self.hide_error if self.hide_error.startswith("hook") else ""
+        self._reload_chats()
+
+    def _live_changed(self):
+        if self.hide_on:
+            self._reload_chats()
 
     def account(self):
         return UserConfig.selectedAccount
@@ -2389,6 +2499,8 @@ class MusicLibraryPlugin(BasePlugin):
                  subtext=tl("Общий каталог плагина. Нажмите, чтобы открыть канал"), on_click=lambda v: ui(self.open_catalog_channel)),
             Switch(key="auto_update", text=tl("Обновлять каналы"), default=True,
                    subtext=tl("Раз в 6 часов догружать новые треки из каналов библиотеки и каталога")),
+            Switch(key="hide_chats", text=tl("Скрыть каналы библиотеки из чатов"), default=False, on_change=self._on_hide,
+                   subtext=tl("Каналы из «Моей библиотеки» не показываются в списке чатов на этом телефоне. В Music Library они остаются")),
             Divider(text=tl("Каталог — общий список каналов, его видят все. Любой может предложить канал, а появится он после одобрения владельца каталога.")),
             Text(text=tl("Диагностика"), icon="msg_info", on_click=lambda v: ui(self.diagnostics)),
         ]
@@ -2421,6 +2533,8 @@ class MusicLibraryPlugin(BasePlugin):
             tl("Проверка предложений: %s") % (self.catalog.last_fetch or "—"),
             tl("Каналов с треками: %d, треков: %d") % (chans, tracks),
             tl("Плейлистов: %d, каналов в библиотеке: %d") % (len(self.library.lists()), len(self.library.live())),
+            tl("Скрытие из чатов: %s") % (tl("не работает (%s)") % self.hide_error if self.hide_error
+                                          else (tl("вкл, скрыто каналов: %d") % self.hidden_now() if self.hide_on else tl("выкл"))),
             "",
             tl("Последние события:"),
         ] + _LOG[-15:]
