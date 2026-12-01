@@ -4,5 +4,5 @@ description: "Новый плеер exteraGram в стиле Spotify, Яндек
 author: "@floppamother, Claude opus5.5"
 version: "0.8.19"
 icon: "ayanamirei_emoji/14"
-app_version: ">=13.1.0"
+app_version: ">=13.1.1"
 sdk_version: ">=1.4.6.1"

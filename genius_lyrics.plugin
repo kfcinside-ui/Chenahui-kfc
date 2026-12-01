@@ -4,7 +4,7 @@ __description__ = "Подставляет текст песни в плеер ex
 __author__ = "@floppamother, Claude opus5.5"
 __version__ = "1.2.2"
 __icon__ = "FloppatmotherSet/0"
-__app_version__ = ">=12.10.6"
+__app_version__ = ">=13.1.1"
 __sdk_version__ = ">=1.4.6.1"
 __category__ = ["media"]
 import difflib
