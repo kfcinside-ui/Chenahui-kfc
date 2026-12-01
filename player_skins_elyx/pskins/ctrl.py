@@ -617,7 +617,7 @@ class Ctrl:
             return st
         try:
             if mo is not None:
-                seed = as_int(find_class(PKG + ".CoverColorExtractor").getCachedSeed(mo), 0)
+                seed = as_int(find_class(COVER_COLORS).getCachedSeed(mo), 0)
                 if seed:
                     return {"avg": scale(seed, 0.55), "dom": seed, "neutral": False}
         except Exception:

@@ -311,15 +311,7 @@ class PlayerSkinsPlugin(BasePlugin):
                 return
         except Exception:
             log_exc("md3 link")
-        try:
-            from android.content import Intent
-            from android.net import Uri
-            intent = Intent(Intent.ACTION_VIEW, Uri.parse(MD3_URL))
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ApplicationLoader.applicationContext.startActivity(intent)
-        except Exception:
-            log_exc("md3 link intent")
-            toast(T("md3_fail"), "show_error")
+        toast(T("md3_fail"), "show_error")
 
     @_t("PlayerSkinsPlugin._style_changed")
     def _style_changed(self, value):
@@ -642,7 +634,7 @@ class PlayerSkinsPlugin(BasePlugin):
         ctrl.rhythm.setActive(False)
         ctrl.rhythm.setAnimating(False)
         try:
-            find_class(PKG + ".rhythm.RhythmTap").setEnabled(False)
+            find_class(RHYTHM_TAP).setEnabled(False)
         except Exception:
             _dexc("PlayerSkinsPlugin._no_rhythm:L5616")
             pass
@@ -950,41 +942,19 @@ class PlayerSkinsPlugin(BasePlugin):
 
     @_t("PlayerSkinsPlugin._send_track_copy")
     def _send_track_copy(self, ctrl, mo, did):
-        acc = UserConfig.selectedAccount
-        try:
-            from org.telegram.messenger import SendMessagesHelper
-            smh = SendMessagesHelper.getInstance(acc)
-            doc = mo.getDocument()
-            if doc is not None and hasattr(SendMessagesHelper, "SendMessageParams"):
-                try:
-                    params = SendMessagesHelper.SendMessageParams.of(
-                        doc, None, jlong(did), None, None, None, None, None, jint(0), False, jint(0)
-                    )
-                    smh.sendMessage(params)
-                    return True
-                except Exception:
-                    pass
+        """Copies a music message to a playlist channel: through the open player, else through SendMessagesHelper."""
+        if ctrl.actions is not None:
             try:
-                from java.util import ArrayList
-                arr = ArrayList()
-                arr.add(mo)
-                smh.forwardMessages(arr, jlong(did), True, False, jint(0), jint(0))
+                ctrl.actions.forwardTo(mo, jlong(did), False)
                 return True
             except Exception:
-                pass
-        except Exception:
-            log_exc("send_track_copy")
-        if ctrl.actions is not None:
-            ctrl.actions.forwardTo(mo, jlong(did), False)
-            return True
+                log_exc("forward to playlist")
         return self._send_copy_direct(mo, did)
 
     def _send_copy_direct(self, mo, did):
-        """Copies a music message to a chat through SendMessagesHelper.sendMessage(ArrayList, long, ...),
-        whichever overload this app version has. Used when no player is open."""
+        """SendMessagesHelper.sendMessage(ArrayList, long, ...) in whichever form this app version has."""
         try:
             from org.telegram.messenger import SendMessagesHelper
-            from java import jboolean
             from java.util import ArrayList
             smh = SendMessagesHelper.getInstance(UserConfig.selectedAccount)
             arr = ArrayList()
@@ -994,8 +964,6 @@ class PlayerSkinsPlugin(BasePlugin):
                 lambda: smh.sendMessage(arr, peer, True, False, True, jint(0), jlong(0)),
                 lambda: smh.sendMessage(arr, peer, True, False, True, jint(0)),
                 lambda: smh.sendMessage(arr, peer, True, False, True, jint(0), None, jint(-1), jlong(0)),
-                lambda: smh.sendMessage(arr, peer, True, False, True, jint(0), None, jint(-1)),
-                lambda: smh.sendMessage(arr, peer, True, False, True, jint(0), None),
             )
             errors = []
             for fn in tries:
@@ -1004,36 +972,7 @@ class PlayerSkinsPlugin(BasePlugin):
                     return True
                 except Exception as e:
                     errors.append(str(e)[:120])
-            from java.lang import Object as JObject
-            for m in smh.getClass().getMethods():
-                if str(m.getName()) != "sendMessage":
-                    continue
-                pt = [str(t.getName()) for t in m.getParameterTypes()]
-                if len(pt) < 6 or pt[0] != "java.util.ArrayList" or pt[1] != "long":
-                    continue
-                flags = [True, False, True]
-                vals = [arr, jlong(int(did))]
-                ok = True
-                for name in pt[2:]:
-                    if name == "boolean":
-                        vals.append(jboolean(flags.pop(0) if flags else False))
-                    elif name == "int":
-                        vals.append(jint(0))
-                    elif name == "long":
-                        vals.append(jlong(0))
-                    elif name.startswith("[") or name in ("float", "double", "short", "byte", "char"):
-                        ok = False
-                        break
-                    else:
-                        vals.append(None)
-                if not ok:
-                    continue
-                try:
-                    m.invoke(smh, jarray(JObject)(vals))
-                    return True
-                except Exception as e:
-                    errors.append("%d params: %s" % (len(pt), str(e)[:120]))
-            log("send copy failed: " + " | ".join(errors[-4:]))
+            log("send copy failed: " + " | ".join(errors))
         except Exception:
             log_exc("send copy direct")
         return False
@@ -1692,7 +1631,7 @@ class PlayerSkinsPlugin(BasePlugin):
             if not bool(self.get_setting("real_wave", True)) or key in self.wave_jobs:
                 return
             path = None
-            f = find_class(PKG + ".PlayerActions").getLocalFile(mo)
+            f = find_class(PLAYER_ACTIONS).getLocalFile(mo)
             if f is not None and bool(f.exists()) and int(f.length()) > 0:
                 size = int(mo.getSize())
                 if size <= 0 or int(f.length()) >= size:

@@ -22,12 +22,15 @@ from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaCon
 
 
 
-VERSION = "0.8.15"
+VERSION = "0.8.16"
 
 PKG = "com.exteragram.messenger.player"
-SHEET = PKG + ".MusicPlayerSheet"
-LAYOUT = SHEET + "$PlayerLayout"
-MINI = PKG + ".mini.MiniPlayerUiHelper"
+SHEET = "com.exteragram.messenger.player.MusicPlayerSheet"
+LAYOUT = "com.exteragram.messenger.player.MusicPlayerSheet$PlayerLayout"
+MINI = "com.exteragram.messenger.player.mini.MiniPlayerUiHelper"
+RHYTHM_TAP = "com.exteragram.messenger.player.rhythm.RhythmTap"
+PLAYER_ACTIONS = "com.exteragram.messenger.player.PlayerActions"
+COVER_COLORS = "com.exteragram.messenger.player.CoverColorExtractor"
 ITEM_OPTIONS = "org.telegram.ui.Components.ItemOptions"
 STYLE_OFF, STYLE_SPOTIFY, STYLE_YANDEX, STYLE_SOUNDCLOUD = 0, 1, 2, 3
 STYLE_NAMES = ["off", "spotify", "yandex", "soundcloud"]
@@ -634,6 +637,9 @@ __all__ = [
     'SHEET',
     'LAYOUT',
     'MINI',
+    'RHYTHM_TAP',
+    'PLAYER_ACTIONS',
+    'COVER_COLORS',
     'ITEM_OPTIONS',
     'STYLE_OFF',
     'STYLE_SPOTIFY',
