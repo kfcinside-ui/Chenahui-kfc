@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов\n• Кнопка «+» у трека сохраняет его в плейлист; с плагином «Скины плеера» открывается его панель «Сохранить в», повторный тап убирает трек\n• Нажатие на трек включает его и следующие во встроенном плеере\n• Каналы из библиотеки можно скрыть из списка чатов (в настройках)\n• Плейлисты доступны в «Моей волне» и «Скинах плеера»\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels\n• The «+» button on a track saves it to a playlist; with the Player Skins plugin it opens its «Save to» sheet, where a second tap removes the track\n• A tap on a track plays it and the ones after it in the built-in player\n• Library channels can be hidden from the chat list (in the settings)\n• Playlists are available in My Wave and Player Skins\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -781,8 +781,7 @@ class _BackHook(MethodHook):
     def before_hooked_method(self, param):
         try:
             sheet = self.plugin.sheet
-            if sheet is not None and sheet.dialog is not None and sheet.dialog.equals(param.thisObject) and len(sheet.stack) > 1:
-                ui(sheet.pop)
+            if sheet is not None and sheet.dialog is not None and sheet.dialog.equals(param.thisObject) and sheet.back():
                 param.setResult(None)
         except Exception:
             mlog_exc("back")
@@ -1018,10 +1017,13 @@ class Sheet:
         b.setApplyTopPadding(False)
         b.setApplyBottomPadding(False)
         self.dialog = b.show()
+        self.root = root
         try:
             self.dialog.setCanDismissWithSwipe(False)
         except Exception:
             pass
+        self._install_back()
+        self._watch_insets(root)
         try:
             from java import jclass, dynamic_proxy
             sheet = self
@@ -1062,12 +1064,122 @@ class Sheet:
     def push(self, page):
         self.stack.append(page)
         self._show(page, 1)
+        self.sync_back()
     def pop(self):
         if len(self.stack) <= 1:
             self.close()
             return
         self.stack.pop()
         self._show(self.stack[-1], -1)
+        self.sync_back()
+    def back(self):
+        now = time.time()
+        if now - getattr(self, "_back_at", 0.0) < 0.35:
+            return True
+        page = self.stack[-1] if self.stack else None
+        if page is not None and getattr(page, "searching", False):
+            self._back_at = now
+            page.toggle_search()
+            return True
+        if len(self.stack) > 1:
+            self._back_at = now
+            self.pop()
+            return True
+        return False
+    def wants_back(self):
+        page = self.stack[-1] if self.stack else None
+        return len(self.stack) > 1 or bool(getattr(page, "searching", False))
+    def _install_back(self):
+        from java import jclass, dynamic_proxy
+        sheet = self
+        try:
+            class _Key(dynamic_proxy(jclass("android.content.DialogInterface$OnKeyListener"))):
+                def onKey(self, d, code, ev):
+                    try:
+                        if int(code) != 4 or not sheet.wants_back():
+                            return False
+                        if int(ev.getAction()) == 1:
+                            sheet.back()
+                        return True
+                    except Exception:
+                        mlog_exc("back key")
+                        return False
+            self._key_keep = _Key()
+            self.dialog.setOnKeyListener(self._key_keep)
+        except Exception:
+            mlog_exc("back key listener")
+        self._back_cb = None
+        self._back_on = False
+        try:
+            class _Back(dynamic_proxy(jclass("android.window.OnBackInvokedCallback"))):
+                def onBackInvoked(self):
+                    try:
+                        if not sheet.back():
+                            sheet.close()
+                    except Exception:
+                        mlog_exc("back gesture")
+            self._back_cb = _Back()
+        except Exception:
+            self._back_cb = None
+    def sync_back(self):
+        cb = getattr(self, "_back_cb", None)
+        if cb is None or self.dialog is None:
+            return
+        want = self.wants_back()
+        if want == getattr(self, "_back_on", False):
+            return
+        try:
+            from android.os import Build
+            if int(Build.VERSION.SDK_INT) < 33:
+                return
+            disp = self.dialog.getOnBackInvokedDispatcher()
+            if want:
+                disp.registerOnBackInvokedCallback(1000000, cb)
+            else:
+                disp.unregisterOnBackInvokedCallback(cb)
+            self._back_on = want
+        except Exception:
+            mlog_exc("back callback")
+    def _watch_insets(self, root):
+        from java import jclass, dynamic_proxy
+        sheet = self
+        self._top_pad = -1
+        try:
+            class _Layout(dynamic_proxy(jclass("android.view.View$OnLayoutChangeListener"))):
+                def onLayoutChange(self, v, l, t, r, b, ol, ot, orr, ob):
+                    if t != ot or b != ob or sheet._top_pad < 0:
+                        ui(sheet.fit_insets)
+            self._inset_keep = _Layout()
+            root.addOnLayoutChangeListener(self._inset_keep)
+        except Exception:
+            mlog_exc("insets listener")
+        ui(self.fit_insets, 60)
+    def fit_insets(self):
+        root = getattr(self, "root", None)
+        if root is None:
+            return
+        try:
+            y = 0
+            v = root
+            decor = None
+            for _ in range(40):
+                y += int(v.getTop())
+                par = v.getParent()
+                if par is None or not hasattr(par, "getTop"):
+                    decor = v
+                    break
+                v = par
+            if decor is not None:
+                loc = jarray(jint)([0, 0])
+                decor.getLocationOnScreen(loc)
+                y += int(loc[1])
+            pad = max(0, int(AndroidUtilities.statusBarHeight) - y)
+        except Exception:
+            mlog_exc("insets")
+            pad = int(AndroidUtilities.statusBarHeight)
+        if pad != self._top_pad:
+            self._top_pad = pad
+            root.setPadding(0, pad, 0, 0)
     def close(self):
         try:
             if self.dialog is not None:
@@ -1602,6 +1714,7 @@ class HomePage:
         return frame
     def toggle_search(self):
         self.searching = not self.searching
+        self.s.sync_back()
         self.search_et.setVisibility(0 if self.searching else 8)
         self.spacer.setVisibility(8 if self.searching else 0)
         self.top.setBackgroundColor(jint(self.s.c["page"] if self.searching else 0))
@@ -1776,6 +1889,7 @@ class TrackPage:
         return col
     def toggle_search(self):
         self.searching = not self.searching
+        self.s.sync_back()
         self.search_et.setVisibility(0 if self.searching else 8)
         if self.searching:
             self.search_et.requestFocus()
@@ -2385,24 +2499,43 @@ class MusicLibraryPlugin(BasePlugin):
             return
         self.apply_cover(img, mo)
 
+    COVER_FILTER = "56_56"
+
     def apply_cover(self, img, mo):
+        from org.telegram.messenger import FileLoader, ImageLocation
+        thumb = doc = None
         try:
-            from org.telegram.messenger import FileLoader, ImageLocation
             doc = mo.getDocument()
             thumbs = doc.thumbs if doc is not None else None
-            thumb = FileLoader.getClosestPhotoSizeWithSize(thumbs, 90) if thumbs is not None and thumbs.size() > 0 else None
-            if thumb is not None:
-                img.setImage(ImageLocation.getForDocument(thumb, doc), "46_46", None, None, mo)
-                return
+            if thumbs is not None and thumbs.size() > 0:
+                thumb = FileLoader.getClosestPhotoSizeWithSize(thumbs, 1280)
         except Exception:
             mlog_exc("cover thumb")
-        try:
-            url = mo.getArtworkUrl(True)
-            if url:
-                img.setImage(str(url), "46_46", None)
+        big = thumb is not None and max(int(getattr(thumb, "w", 0) or 0), int(getattr(thumb, "h", 0) or 0)) >= 200
+        url = None
+        if not big:
+            try:
+                url = mo.getArtworkUrl(False)
+            except Exception:
+                url = None
+        if url:
+            loc = ImageLocation.getForPath(str(url))
+            small = ImageLocation.getForDocument(thumb, doc) if thumb is not None else None
+            try:
+                img.setImage(loc, self.COVER_FILTER, small, self.COVER_FILTER, None, mo)
                 return
-        except Exception:
-            pass
+            except Exception:
+                try:
+                    img.setImage(str(url), self.COVER_FILTER, None)
+                    return
+                except Exception:
+                    mlog_exc("cover artwork")
+        if thumb is not None:
+            try:
+                img.setImage(ImageLocation.getForDocument(thumb, doc), self.COVER_FILTER, None, None, mo)
+                return
+            except Exception:
+                mlog_exc("cover set")
         img.setImageDrawable(None)
 
     def want_cover(self, k, t):
