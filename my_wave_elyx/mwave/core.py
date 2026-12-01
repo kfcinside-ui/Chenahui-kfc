@@ -41,7 +41,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.11"
+VERSION = "2.3.12"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -132,7 +132,7 @@ MOOD_KEYS = ["sad", "energetic", "calm", "dark", "happy", "love", "nostalgia", "
              "dreamy", "melancholy", "workout", "focus", "road", "party", "sleep"]
 MOOD_WEIGHT = 1.0
 MOOD_DIRECT = 1.0
-MEME_CHANCE = 0.5
+MEME_CHANCE = 0.0005
 MEME_MS = 6000
 MEME_DROP_MS = 3950
 MOOD_ARTIST = 0.6
