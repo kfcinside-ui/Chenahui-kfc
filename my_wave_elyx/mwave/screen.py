@@ -538,6 +538,7 @@ class WaveScreen:
                 box.setClipToPadding(False)
                 if name == "head":
                     box.setMinimumHeight(self.dp(self.HEAD_H))
+                    self._swipe_listen([box])
                 content.addView(box, self._llp(-1, -2))
                 self.sec[name] = box
             self._spacer = View(self.ctx)
@@ -682,6 +683,161 @@ class WaveScreen:
         box = self.sec[name]
         box.removeAllViews()
         self._target = box
+    def _swipe_listen(self, views):
+        if getattr(self, "_sw_keep", None) is None:
+            from java import jclass, dynamic_proxy
+            screen = self
+            st = {"mode": None}
+
+            class _Touch(dynamic_proxy(jclass("android.view.View$OnTouchListener"))):
+                def onTouch(self, v, e):
+                    try:
+                        return screen._sw_touch(v, e, st)
+                    except Exception:
+                        wlog_exc("swipe touch")
+                        return False
+            self._sw_keep = _Touch()
+        for v in views:
+            v.setOnTouchListener(self._sw_keep)
+    def _sw_width(self):
+        box = getattr(self, "_sw_title", None)
+        w = int(box.getWidth()) if box is not None else 0
+        return float(w if w > 0 else self.dp(360))
+    def _sw_touch(self, v, e, st):
+        act = int(e.getActionMasked())
+        rx, ry = float(e.getRawX()), float(e.getRawY())
+        if act == 0:
+            st.update(x0=rx, y0=ry, mode=None, base=0.0, hist=[(float(e.getEventTime()), rx)])
+            if not getattr(self, "_sw_page", None) or getattr(self, "_sw_busy", False) or getattr(self, "_morph", None) is not None:
+                st["mode"] = "off"
+                return False
+            self._sw_dir, self._sw_nb, self._sw_off = 0, None, 0.0
+            return not bool(v.isClickable())
+        mode = st.get("mode")
+        if mode == "off":
+            return False
+        dx, dy = rx - st["x0"], ry - st["y0"]
+        if act == 2:
+            hist = st["hist"]
+            hist.append((float(e.getEventTime()), rx))
+            del hist[:-6]
+            if mode is None:
+                if abs(dx) > self.dp(10) and abs(dx) > abs(dy) * 1.3:
+                    st["mode"] = "swipe"
+                    st["base"] = float(self.dp(10)) * (1 if dx > 0 else -1)
+                    try:
+                        v.getParent().requestDisallowInterceptTouchEvent(True)
+                        v.setPressed(False)
+                        v.cancelLongPress()
+                    except Exception:
+                        pass
+                elif abs(dy) > self.dp(14):
+                    st["mode"] = "off"
+                    return False
+                else:
+                    return not bool(v.isClickable())
+            self._sw_drag(dx - st["base"])
+            return True
+        if act in (1, 3):
+            st["mode"] = None
+            if mode != "swipe":
+                return False
+            hist = st["hist"]
+            vx = 0.0
+            if len(hist) >= 2 and hist[-1][0] > hist[0][0]:
+                vx = (hist[-1][1] - hist[0][1]) / ((hist[-1][0] - hist[0][0]) / 1000.0)
+            self._sw_release(vx, act == 1)
+            return True
+        return mode == "swipe"
+    def _sw_drag(self, off):
+        d = 1 if off < 0 else -1
+        if d != getattr(self, "_sw_dir", 0):
+            self._sw_dir = d
+            nb = None
+            try:
+                nb = self.p.wave_neighbor(d)
+            except Exception:
+                wlog_exc("wave neighbor")
+            self._sw_nb = nb
+            ghost = getattr(self, "_sw_ghost", None)
+            if ghost is not None:
+                ghost.setText(nb[1] if nb is not None else "")
+        nb = getattr(self, "_sw_nb", None)
+        if nb is None and d < 0:
+            off *= 0.3
+        w = self._sw_width()
+        f = min(1.0, abs(off) / w)
+        self._sw_off = off
+        for v in self._sw_page:
+            v.setTranslationX(jfloat(off))
+            v.setAlpha(jfloat(1.0 - 0.75 * f))
+        hint = getattr(self, "_sw_hint", None)
+        if hint is not None:
+            hint.setAlpha(jfloat(1.0 - 0.6 * f))
+        ghost = getattr(self, "_sw_ghost", None)
+        if ghost is not None:
+            ghost.setTranslationX(jfloat(off + (w * 0.9 if off < 0 else -w * 0.9)))
+            ghost.setAlpha(jfloat(0.85 * f if nb is not None else 0.0))
+    def _sw_release(self, vx, up):
+        from android.view.animation import DecelerateInterpolator, OvershootInterpolator
+        off = float(getattr(self, "_sw_off", 0.0))
+        d = getattr(self, "_sw_dir", 0)
+        nb = getattr(self, "_sw_nb", None)
+        w = self._sw_width()
+        fling = abs(vx) > self.dp(900) and ((vx < 0) == (d == 1))
+        can = d == 1 or nb is not None
+        ghost = getattr(self, "_sw_ghost", None)
+        hint = getattr(self, "_sw_hint", None)
+        if up and can and d != 0 and (abs(off) > w * 0.28 or fling):
+            self._sw_busy = True
+            self._swipe_in = d
+            for v in self._sw_page:
+                v.animate().translationX(jfloat(-w if d == 1 else w)).alpha(jfloat(0.0)).setDuration(jlong(200)).setInterpolator(DecelerateInterpolator()).start()
+            if hint is not None:
+                hint.animate().alpha(jfloat(0.0)).setDuration(jlong(160)).start()
+            if ghost is not None and nb is not None:
+                ghost.animate().translationX(jfloat(0.0)).alpha(jfloat(1.0)).setDuration(jlong(240)).setInterpolator(DecelerateInterpolator()).start()
+            try:
+                self._sw_title.performHapticFeedback(4)
+            except Exception:
+                pass
+            token = self._head_sig
+            try:
+                self.p.swipe_track(d, nb[0] if nb is not None else None)
+            except Exception:
+                wlog_exc("swipe track")
+
+            def check():
+                if self.open and self._head_sig is token and getattr(self, "_sw_busy", False):
+                    self._sw_busy = False
+                    self._swipe_in = 0
+                    self._sw_back()
+            ui(check, 2500)
+            return
+        self._sw_back()
+    def _sw_back(self):
+        from android.view.animation import OvershootInterpolator
+        w = self._sw_width()
+        for v in getattr(self, "_sw_page", None) or []:
+            v.animate().translationX(jfloat(0.0)).alpha(jfloat(1.0)).setDuration(jlong(280)).setInterpolator(OvershootInterpolator(jfloat(1.0))).start()
+        hint = getattr(self, "_sw_hint", None)
+        if hint is not None:
+            hint.animate().alpha(jfloat(1.0)).setDuration(jlong(200)).start()
+        ghost = getattr(self, "_sw_ghost", None)
+        if ghost is not None:
+            off = float(getattr(self, "_sw_off", 0.0))
+            ghost.animate().translationX(jfloat(w * 0.9 if off < 0 else -w * 0.9)).alpha(jfloat(0.0)).setDuration(jlong(220)).start()
+        self._sw_dir, self._sw_nb, self._sw_off = 0, None, 0.0
+    def _swipe_enter(self, d):
+        from android.view.animation import DecelerateInterpolator
+        shift = float(self.dp(56)) * (1 if d == 1 else -1)
+        views = list(self._sw_page[1:])
+        if getattr(self, "_sw_hint", None) is not None:
+            views.append(self._sw_hint)
+        for i, v in enumerate(views):
+            v.setTranslationX(jfloat(shift))
+            v.setAlpha(jfloat(0.0))
+            v.animate().translationX(jfloat(0.0)).alpha(jfloat(1.0)).setStartDelay(jlong(40 * i)).setDuration(jlong(300)).setInterpolator(DecelerateInterpolator()).start()
     MIN_FIT = 0.5
     def _fit_listen(self, content):
         from java import jclass, dynamic_proxy
@@ -766,12 +922,17 @@ class WaveScreen:
             self._section("head")
             self.play_icon = None
             self._cap_fill = None
+            self._sw_page, self._sw_hint, self._sw_title, self._sw_ghost = [], None, None, None
+            self._sw_busy, self._sw_dir, self._sw_nb = False, 0, None
             self._top()
             if sig[0] and sig[2]:
                 self._now_playing()
             else:
                 self._start_block()
             self._hint(sig)
+            if getattr(self, "_swipe_in", 0) and sig[0] and sig[2]:
+                self._swipe_enter(self._swipe_in)
+            self._swipe_in = 0
             if prev_head is not None and not (prev_head[0] and prev_head[2]) and sig[0] and sig[2]:
                 box = self.sec["head"]
                 box.setAlpha(jfloat(0.0))
@@ -865,10 +1026,26 @@ class WaveScreen:
             big.setAutoSizeTextTypeUniformWithConfiguration(18, 46, 1, 2)
         except Exception:
             pass
-        self._add(big, h=self.dp(self.TITLE_H), top=30)
+        from android.widget import FrameLayout
+        title_box = FrameLayout(self.ctx)
+        title_box.setClipChildren(False)
+        title_box.addView(big, self._lp(-1, -1))
+        ghost = self._text("", 34, _sgn(0xFFFFFFFF), "black", center=True, lines=2)
+        try:
+            ghost.setLetterSpacing(jfloat(-0.02))
+            ghost.setLineSpacing(jfloat(0.0), jfloat(0.9))
+            ghost.setAutoSizeTextTypeUniformWithConfiguration(18, 46, 1, 2)
+        except Exception:
+            pass
+        ghost.setAlpha(jfloat(0.0))
+        title_box.addView(ghost, self._lp(-1, -1))
+        self._add(title_box, h=self.dp(self.TITLE_H), top=30)
         cover = self._cover(mo, radius=8)
         self._click(cover, self._open_player, refresh=False)
         self._add(cover, h=self.dp(84), w=self.dp(84), top=22, gravity=Gravity.CENTER_HORIZONTAL)
+        self._sw_title, self._sw_ghost = title_box, ghost
+        self._sw_page = [big, cover]
+        self._swipe_listen([title_box, cover])
         glass = _with_alpha(0xFFFFFFFF, 0.09)
         white = _sgn(0xFFFFFFFF)
         row = LinearLayout(self.ctx)
@@ -885,6 +1062,7 @@ class WaveScreen:
                                     _sgn(0xFFFF4D6A) if liked else white, p.action_like)
         row.addView(lb, self._llp(self.dp(48), self.dp(48)))
         self._add(row, h=self.dp(48), top=18)
+        self._sw_page.append(row)
         self._sync_play_icon()
         self._sync_progress()
     @staticmethod
@@ -1329,6 +1507,9 @@ class WaveScreen:
         if fact is not None:
             self._click(row, lambda: self._open_fact(sig[2]), refresh=False)
         self._add(row, h=self.dp(self.HINT_H), top=16 if not (sig[0] and sig[2]) else 16 + self.LOWER)
+        self._sw_hint = row if (sig[0] and sig[2]) else None
+        if self._sw_hint is not None:
+            self._swipe_listen([row])
     def _fact_now(self, artist, title):
         p = self.p
         key = (artist, title)

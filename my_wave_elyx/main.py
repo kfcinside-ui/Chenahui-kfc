@@ -1612,6 +1612,67 @@ class MyWavePlugin(BasePlugin):
         if self.active:
             self._invalidate_tentative()
         return True
+    def wave_neighbor(self, d):
+        if not self.active:
+            return None
+        mo = self._playing()
+        if mo is None:
+            return None
+        key = mo_key(mo)
+        if not self._is_wave_key(key):
+            return None
+        i = self._timeline_index(key)
+        if i < 0:
+            return None
+        it = None
+        if d < 0:
+            it = self.timeline[i - 1] if i > 0 else None
+        elif i < len(self.timeline) - 1:
+            it = self.timeline[i + 1]
+        else:
+            it = next((x for x in self.tentative if self._still_wanted(x)), None)
+        if it is None:
+            return None
+        tr = self.catalog.items.get(it.pk)
+        name = (tr.a if tr is not None else "") or ""
+        if not name:
+            try:
+                name = str(it.mo.getMusicAuthor() or "")
+            except Exception:
+                name = ""
+        return it, name.strip() or "…"
+    def swipe_track(self, d, item=None):
+        mc = MediaController.getInstance()
+        mo = self._playing()
+        if mo is None:
+            return False
+        if not (self.active and self._is_wave_key(mo_key(mo))):
+            if d > 0:
+                mc.playNextMessage()
+            else:
+                mc.playPreviousMessage()
+            return True
+        if d > 0:
+            if item is None:
+                mc.playNextMessage()
+                return True
+            try:
+                prog = float(mo.audioProgress)
+            except Exception:
+                prog = None
+            self._finalize("next", prog)
+            if item in self.tentative:
+                self.tentative.remove(item)
+            self._play_item(item)
+            return True
+        if item is None:
+            return False
+        try:
+            item.mo.resetPlayingProgress()
+        except Exception:
+            pass
+        self._play_item(item)
+        return True
     def seek_to(self, frac):
         mc = MediaController.getInstance()
         mo = mc.getPlayingMessageObject()
