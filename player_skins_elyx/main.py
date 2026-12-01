@@ -208,7 +208,7 @@ class PlayerSkinsPlugin(BasePlugin):
 
     @_t("PlayerSkinsPlugin.timer_enabled")
     def timer_enabled(self):
-        return self.per_style("timer")
+        return True
 
     @_t("PlayerSkinsPlugin.is_dark")
     def is_dark(self):
@@ -260,18 +260,9 @@ class PlayerSkinsPlugin(BasePlugin):
         if style == STYLE_SOUNDCLOUD:
             items.append(Switch(key="real_wave", text=T("wave"), subtext=T("wave_sub"), default=True))
         items.append(Switch(key="mini_" + name, text=T("mini"), default=self.per_style("mini"), on_change=self._changed))
-        timer_on = self.per_style("timer")
         if style == STYLE_SPOTIFY:
-            items.append(Switch(key="timer_" + name, text=T("timer_on"), subtext=T("timer_sub_button"), default=timer_on,
-                                on_change=self._spotify_timer_changed))
-            if timer_on:
-                items.append(Selector(key="timer_place", text=T("timer_place"), default=0,
-                                      items=[T("timer_row"), T("timer_repeat")], on_change=self._changed))
             items.append(Switch(key="swipe_lyrics", text=T("swipe"), subtext=T("swipe_sub"), default=True))
             items.append(Switch(key="spicy_lyrics", text=T("spicy"), subtext=T("spicy_sub"), default=True))
-        else:
-            items.append(Switch(key="timer_" + name, text=T("timer_on"), subtext=T("timer_sub_menu"), default=timer_on,
-                                on_change=self._changed))
         pl_cnt = len(self.playlists.data) if hasattr(self, "playlists") and isinstance(self.playlists.data, list) else 0
         items.append(Text(text=T("pl_cfg") % pl_cnt, icon="msg_add", subtext=T("pl_cfg_sub"),
                           create_sub_fragment=self._playlists_page))
@@ -322,10 +313,6 @@ class PlayerSkinsPlugin(BasePlugin):
     @_t("PlayerSkinsPlugin._style_changed")
     def _style_changed(self, value):
         self._rebuild_on("style", value)
-
-    @_t("PlayerSkinsPlugin._spotify_timer_changed")
-    def _spotify_timer_changed(self, value):
-        self._rebuild_on("timer_spotify", value)
 
     @_t("PlayerSkinsPlugin._rebuild_on")
     def _rebuild_on(self, key, value):

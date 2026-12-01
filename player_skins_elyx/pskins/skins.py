@@ -84,7 +84,7 @@ class SpotifySkin(Skin):
         c = self.c
         p = c.p
         if p.timer_enabled():
-            self.timer_slot = "repeat" if int(p.get_setting("timer_place", 0) or 0) == 1 else "row"
+            self.timer_slot = "row"
         c.make_gradient_bg(status=True)
         c.make_scrims()
         c.make_thumb()
