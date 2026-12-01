@@ -229,14 +229,13 @@ class PlayerSkinsPlugin(BasePlugin):
         """Only the selected style's settings are listed; picking another style rebuilds the page."""
         _LANG["ru"] = None
         style = self.style()
-        items = [
-            Header(text=T("hdr_main")),
-            Text(text=T("md3"), icon="msg_info", accent=True, subtext=T("md3_sub"),
-                 on_click=lambda v: ui(self.open_md3)),
-            Selector(key="style", text=T("style"), default=STYLE_SPOTIFY,
-                     items=[T("style_off"), "Spotify", T("style_y"), "SoundCloud"], icon="msg_filled_data_music",
-                     on_change=self._style_changed),
-        ]
+        items = [Header(text=T("hdr_main"))]
+        if not self.md3_player_on():
+            items.append(Text(text=T("md3"), icon="msg_info", accent=True, subtext=T("md3_sub"),
+                              on_click=lambda v: ui(self.open_md3)))
+        items.append(Selector(key="style", text=T("style"), default=STYLE_SPOTIFY,
+                              items=[T("style_off"), "Spotify", T("style_y"), "SoundCloud"], icon="msg_filled_data_music",
+                              on_change=self._style_changed))
         name = self.style_name(style)
         if name is None:
             items.append(Divider(text=T("pick_style")))
@@ -289,6 +288,16 @@ class PlayerSkinsPlugin(BasePlugin):
     @_t("PlayerSkinsPlugin._on_debug")
     def _on_debug(self, value):
         _dbg_set_debug(value)
+
+    def md3_player_on(self):
+        """True when exteraGram's MD3 player (Appearance → Material Design 3 → player) is on; False when off or unknown."""
+        try:
+            cls = find_class("com.exteragram.messenger.ExteraConfig")
+            if cls is not None:
+                return bool(cls.getNewPlayerStyle())
+        except Exception:
+            _dexc("PlayerSkinsPlugin.md3_player_on")
+        return False
 
     @_t("PlayerSkinsPlugin.open_md3")
     def open_md3(self, *args):
