@@ -1,8 +1,8 @@
 __id__ = "genius_lyrics"
 __name__ = "Тексты с Genius · Genius Lyrics"
 __description__ = "Подставляет текст песни в плеер exteraGram, когда своего текста у трека нет.\n\n• Сначала ищет текст с разметкой по времени: в самом файле трека, LRCLIB, Яндекс Музыка (с вашим токеном), NetEase, Kugou — такой текст идёт под ход песни\n• Название чистится от «(Official Video)», «[Lyrics]» и подобного, транслит («Korol i Shut») узнаётся\n• Sped up / slowed и другие версии трека получают тайминги оригинала с подгонкой\n• Если размеченного нет нигде — обычный текст (Яндекс, LRCLIB, Genius); примерные тайминги для него включаются в настройках\n• Настройки → «Текущий трек»: выбрать другой текст и сдвинуть тайминги\n• Найденные тексты сохраняются, повторно сеть не нужна\n\n———\n\nFills in lyrics in the exteraGram player when a track has none of its own.\n\n• Time-synced first: the track file itself, LRCLIB, Yandex Music (with your token), NetEase, Kugou\n• Titles are cleaned of «(Official Video)», «[Lyrics]» etc., transliterated names are recognised\n• Sped up / slowed and other versions get the original's timings, adjusted\n• Otherwise plain lyrics (Yandex, LRCLIB, Genius); approximate timings for them can be turned on in the settings\n• Settings → «Current track»: pick other lyrics and shift the timings\n• Found lyrics are cached"
-__author__ = "@floppamother, Claude"
-__version__ = "1.2.0"
+__author__ = "@floppamother, Claude opus5.5"
+__version__ = "1.2.2"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -402,7 +402,7 @@ def other_cut(want, c):
 
 
 def has_synced(c):
-    return bool(c.get("lrc") or c.get("fetch"))
+    return bool(c.get("lrc") or c.get("sync"))
 
 
 def ranked(cands, want, dur, mode):
@@ -423,25 +423,33 @@ def ranked(cands, want, dur, mode):
     return [c for _, c in out]
 
 
-def cand_synced(s, c):
+def cand_synced(s, c, tok=""):
     """[(ms, line)] of a candidate, fetched once."""
     if "_synced" not in c:
         got = []
         if c.get("lrc"):
             got = parse_lrc(c["lrc"])
-        elif c.get("fetch"):
-            got = c["fetch"](s) or []
+        elif c.get("sync"):
+            if c["src"] == "netease":
+                got = netease_lyric(s, c["nid"])
+            elif c["src"] == "kugou":
+                got = kugou_fetch(s, c["kid"], c["kkey"], c.get("title") or "")
+            elif c["src"] == "yandex" and tok:
+                got = parse_lrc(yandex_lyrics(s, tok, c["yid"], "LRC"))
         c["_synced"] = got
     return c["_synced"]
 
 
-def cand_plain(s, c):
+def cand_plain(s, c, tok=""):
     if c.get("plain"):
         return plain_lines(c["plain"])
-    if c.get("fetch_plain"):
-        return c["fetch_plain"](s) or []
+    if c.get("text"):
+        if c["src"] == "yandex" and tok:
+            return plain_lines(yandex_lyrics(s, tok, c["yid"], "TEXT"))
+        if c["src"] == "genius":
+            return genius_page(s, c["url"])
     if has_synced(c):
-        return [t for _, t in cand_synced(s, c)]
+        return [t for _, t in cand_synced(s, c, tok)]
     return []
 
 
@@ -779,14 +787,15 @@ def netease_batches(s, want, dur):
     out = []
     for it in ((r.json() or {}).get("result") or {}).get("songs") or []:
         sid = it.get("id")
-
-        def fetch(s2, sid=sid):
-            r2 = s2.get(NE_LYRIC, params={"id": sid, "lv": 1, "kv": 1, "tv": -1}, timeout=(6, 15))
-            return parse_lrc(((r2.json() or {}).get("lrc") or {}).get("lyric") or "") if r2.status_code == 200 else []
-        out.append({"src": "netease", "id": "netease:%s" % sid, "title": it.get("name"),
+        out.append({"src": "netease", "id": "netease:%s" % sid, "nid": sid, "sync": True, "title": it.get("name"),
                     "artist": ", ".join(a.get("name") or "" for a in it.get("artists") or []),
-                    "dur": (it.get("duration") or 0) / 1000.0, "fetch": fetch})
+                    "dur": (it.get("duration") or 0) / 1000.0})
     yield out
+
+
+def netease_lyric(s, sid):
+    r = s.get(NE_LYRIC, params={"id": sid, "lv": 1, "kv": 1, "tv": -1}, timeout=(6, 15))
+    return parse_lrc(((r.json() or {}).get("lrc") or {}).get("lyric") or "") if r.status_code == 200 else []
 
 
 def kugou_fetch(s, cid, key, title):
@@ -821,21 +830,25 @@ def kugou_batches(s, want, dur):
         if not cid or not key or cid in seen:
             continue
         seen.add(cid)
-        song = it.get("song") or ""
-        out.append({"src": "kugou", "id": "kugou:%s" % cid, "title": song, "artist": it.get("singer") or "",
-                    "dur": (it.get("duration") or 0) / 1000.0,
-                    "fetch": (lambda s2, cid=cid, key=key, song=song: kugou_fetch(s2, cid, key, song))})
+        out.append({"src": "kugou", "id": "kugou:%s" % cid, "kid": cid, "kkey": key, "sync": True, "title": it.get("song") or "",
+                    "artist": it.get("singer") or "", "dur": (it.get("duration") or 0) / 1000.0})
     yield out
 
 
-def yandex_lyrics(s, headers, tid, fmt):
+def ym_headers(token):
+    h = dict(YM_HEADERS)
+    h["Authorization"] = "OAuth " + token
+    return h
+
+
+def yandex_lyrics(s, token, tid, fmt):
     import base64
     import hashlib
     import hmac
     ts = str(int(time.time()))
     sign = base64.b64encode(hmac.new(YM_LYRICS_KEY.encode(), ("%s%s" % (tid, ts)).encode(), hashlib.sha256).digest()).decode()
-    r = s.get(YM_API + "/tracks/%s/lyrics" % tid, params={"format": fmt, "timeStamp": ts, "sign": sign}, headers=headers,
-              timeout=(6, 15))
+    r = s.get(YM_API + "/tracks/%s/lyrics" % tid, params={"format": fmt, "timeStamp": ts, "sign": sign},
+              headers=ym_headers(token), timeout=(6, 15))
     if r.status_code != 200:
         raise RuntimeError("lyrics HTTP %d" % r.status_code)
     url = ((r.json() or {}).get("result") or {}).get("downloadUrl")
@@ -847,24 +860,19 @@ def yandex_lyrics(s, headers, tid, fmt):
 
 
 def yandex_batches(s, token, want, dur):
-    h = dict(YM_HEADERS)
-    h["Authorization"] = "OAuth " + token
     r = s.get(YM_API + "/search", params={"text": ("%s %s" % (want["artist"], want["title"])).strip(), "type": "track",
-                                          "page": 0}, headers=h, timeout=(6, 15))
+                                          "page": 0}, headers=ym_headers(token), timeout=(6, 15))
     if r.status_code != 200:
         raise RuntimeError("HTTP %d" % r.status_code)
     out = []
     for it in (((r.json() or {}).get("result") or {}).get("tracks") or {}).get("results") or []:
         info = it.get("lyricsInfo") or {}
         tid = it.get("id")
-        c = {"src": "yandex", "id": "yandex:%s" % tid, "title": it.get("title"),
-             "artist": ", ".join(a.get("name") or "" for a in it.get("artists") or []),
-             "dur": (it.get("durationMs") or 0) / 1000.0}
-        if info.get("hasAvailableSyncLyrics"):
-            c["fetch"] = lambda s2, tid=tid: parse_lrc(yandex_lyrics(s2, h, tid, "LRC"))
         if info.get("hasAvailableTextLyrics") or info.get("hasAvailableSyncLyrics"):
-            c["fetch_plain"] = lambda s2, tid=tid: plain_lines(yandex_lyrics(s2, h, tid, "TEXT"))
-            out.append(c)
+            out.append({"src": "yandex", "id": "yandex:%s" % tid, "yid": tid, "sync": bool(info.get("hasAvailableSyncLyrics")),
+                        "text": True, "title": it.get("title"),
+                        "artist": ", ".join(a.get("name") or "" for a in it.get("artists") or []),
+                        "dur": (it.get("durationMs") or 0) / 1000.0})
     yield out
 
 
@@ -881,10 +889,8 @@ def genius_batches(s, want, dur):
             low = artist.lower()
             if hit.get("instrumental") or ("genius" in low and ("translation" in low or "romaniz" in low or "перев" in low)):
                 continue
-            url = hit["url"]
-            out.append({"src": "genius", "id": "genius:%s" % url, "title": hit.get("title"), "title2": hit.get("title_with_featured"),
-                        "artist": artist, "artist2": hit.get("artist_names"), "url": url,
-                        "fetch_plain": (lambda s2, url=url: genius_page(s2, url))})
+            out.append({"src": "genius", "id": "genius:%s" % hit["url"], "url": hit["url"], "text": True, "title": hit.get("title"),
+                        "title2": hit.get("title_with_featured"), "artist": artist, "artist2": hit.get("artist_names")})
         yield out
 
 
@@ -1223,8 +1229,8 @@ class GeniusLyricsPlugin(BasePlugin):
         self.cache = self._load_cache()
         try:
             from org.telegram.messenger import LocaleController, R
-            for name in ("AudioUnknownArtist", "AudioUnknownTitle"):
-                UNKNOWN.add(str(LocaleController.getString(name, getattr(R.string, name))).strip().lower())
+            UNKNOWN.add(str(LocaleController.getString("AudioUnknownArtist", R.string.AudioUnknownArtist)).strip().lower())
+            UNKNOWN.add(str(LocaleController.getString("AudioUnknownTitle", R.string.AudioUnknownTitle)).strip().lower())
         except Exception:
             pass
         self._install()
@@ -1492,22 +1498,39 @@ class GeniusLyricsPlugin(BasePlugin):
         s.headers.update({"User-Agent": UA})
         return s
 
-    def online_sources(self, s, want, dur, plain=False):
-        """[(name, batches)] in order; `batches` gives lists of candidates (LRCLIB tries several queries)."""
+    def ym_token(self):
+        if not self.get_setting("src_yandex", True):
+            return ""
+        return str(self.get_setting("ym_token", "") or "").strip() or mp_port_token()
+
+    def online_sources(self, tok, plain=False):
+        """Names of the enabled online sources, in order."""
         out = []
         if self.get_setting("src_lrclib", True):
-            out.append(("lrclib", lambda: lrclib_batches(s, want, dur)))
-        if self.get_setting("src_yandex", True):
-            tok = str(self.get_setting("ym_token", "") or "").strip() or mp_port_token()
-            if tok:
-                out.append(("yandex", lambda: yandex_batches(s, tok, want, dur)))
+            out.append("lrclib")
+        if tok:
+            out.append("yandex")
         if self.get_setting("src_netease", True):
-            out.append(("netease", lambda: netease_batches(s, want, dur)))
+            out.append("netease")
         if self.get_setting("src_kugou", True):
-            out.append(("kugou", lambda: kugou_batches(s, want, dur)))
+            out.append("kugou")
         if plain and self.get_setting("src_genius", True):
-            out.append(("genius", lambda: genius_batches(s, want, dur)))
+            out.append("genius")
         return out
+
+    def batches(self, name, s, tok, want, dur):
+        """Lists of candidates from one source (LRCLIB tries several queries)."""
+        if name == "lrclib":
+            return lrclib_batches(s, want, dur)
+        if name == "yandex":
+            return yandex_batches(s, tok, want, dur)
+        if name == "netease":
+            return netease_batches(s, want, dur)
+        if name == "kugou":
+            return kugou_batches(s, want, dur)
+        if name == "genius":
+            return genius_batches(s, want, dur)
+        return []
 
     def find(self, want, dur, path):
         """In order: synced text in the file; a synced text of the same version online; of another version, adjusted;
@@ -1516,6 +1539,7 @@ class GeniusLyricsPlugin(BasePlugin):
         if not want["title"]:
             return None
         s = self.session()
+        tok = self.ym_token()
         errors, tried, failed, pool = [], set(), set(), []
         file_lines = None
         if path and self.get_setting("src_file", True):
@@ -1526,14 +1550,14 @@ class GeniusLyricsPlugin(BasePlugin):
                 file_lines = (emb or {}).get("lines")
             except Exception as e:
                 errors.append("%s: %s" % (SOURCE_NAMES["file"], e))
-        for name, batches in self.online_sources(s, want, dur):
+        for name in self.online_sources(tok):
             tried.add(name)
             try:
-                for batch in batches():
+                for batch in self.batches(name, s, tok, want, dur):
                     pool += batch
                     for c in ranked(batch, want, dur, "strict")[:3]:
                         try:
-                            got = cand_synced(s, c)
+                            got = cand_synced(s, c, tok)
                         except Exception as e:
                             errors.append("%s: %s" % (SOURCE_NAMES[name], e))
                             continue
@@ -1545,7 +1569,7 @@ class GeniusLyricsPlugin(BasePlugin):
         if self.get_setting("versions", True):
             for c in ranked(pool, want, dur, "version")[:4]:
                 try:
-                    got = cand_synced(s, c)
+                    got = cand_synced(s, c, tok)
                 except Exception:
                     continue
                 fit = version_fit(want, c, dur)
@@ -1559,7 +1583,7 @@ class GeniusLyricsPlugin(BasePlugin):
             if c["src"] not in ("yandex", "lrclib"):
                 continue
             try:
-                lines = cand_plain(s, c)
+                lines = cand_plain(s, c, tok)
             except Exception:
                 continue
             if sum(1 for ln in lines if ln) >= 3:
@@ -1569,7 +1593,7 @@ class GeniusLyricsPlugin(BasePlugin):
             try:
                 for batch in genius_batches(s, want, dur):
                     for c in ranked(batch, want, dur, "plain")[:2]:
-                        lines = cand_plain(s, c)
+                        lines = cand_plain(s, c, tok)
                         if lines:
                             return {"src": "genius", "lines": lines, "url": c.get("url")}
             except Exception as e:
@@ -1583,10 +1607,11 @@ class GeniusLyricsPlugin(BasePlugin):
     def all_candidates(self, want, dur):
         """Every option from every source for the hand-picked list: (kind, candidate), synced first."""
         s = self.session()
+        tok = self.ym_token()
         pool, seen = [], set()
-        for name, batches in self.online_sources(s, want, dur, plain=True):
+        for name in self.online_sources(tok, plain=True):
             try:
-                for batch in batches():
+                for batch in self.batches(name, s, tok, want, dur):
                     for c in batch:
                         if c["id"] not in seen:
                             seen.add(c["id"])
@@ -1609,12 +1634,13 @@ class GeniusLyricsPlugin(BasePlugin):
         return [(x[3], x[4]) for x in out[:20]], s
 
     def materialize(self, s, want, dur, kind, c):
+        tok = self.ym_token()
         if kind in ("synced", "version"):
-            got = cand_synced(s, c)
+            got = cand_synced(s, c, tok)
             fit = version_fit(want, c, dur)
             if got and fit:
                 return {"src": c["src"], "synced": scaled(got, fit[0]), "approx": bool(fit[1]), "scale": round(fit[0], 4)}
-        lines = cand_plain(s, c)
+        lines = cand_plain(s, c, tok)
         return {"src": c["src"], "lines": lines, "url": c.get("url")} if sum(1 for ln in lines if ln) >= 3 else None
 
     # ---- approximate timings

@@ -1,8 +1,8 @@
 __id__ = "music_library"
 __name__ = "Music Library"
-__description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов кнопкой «+»\n• Слушать по порядку или вперемешку во встроенном плеере\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels with «+»\n• Play in order or shuffled in the built-in player\n• Opens from the side menu"
+__description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов\n• Кнопка «+» у трека сохраняет его в плейлист; с плагином «Скины плеера» открывается его панель «Сохранить в», повторный тап убирает трек\n• Нажатие на трек включает его и следующие во встроенном плеере\n• Каналы из библиотеки можно скрыть из списка чатов (в настройках)\n• Плейлисты доступны в «Моей волне» и «Скинах плеера»\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels\n• The «+» button on a track saves it to a playlist; with the Player Skins plugin it opens its «Save to» sheet, where a second tap removes the track\n• A tap on a track plays it and the ones after it in the built-in player\n• Library channels can be hidden from the chat list (in the settings)\n• Playlists are available in My Wave and Player Skins\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.0.1"
+__version__ = "1.0.11"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -12,9 +12,11 @@ import os
 import queue
 import random
 import re
+import sys
 import threading
 import time
 import traceback
+from collections import OrderedDict
 from base_plugin import BasePlugin, MethodHook, MenuItemData, MenuItemType
 from android_utils import log as _sdk_log, run_on_ui_thread, R as JRunnable, OnClickListener
 from client_utils import send_request, get_last_fragment
@@ -23,7 +25,7 @@ from ui.bulletin import BulletinHelper
 from ui.alert import AlertDialogBuilder
 from file_utils import get_plugins_dir, ensure_dir_exists
 from java import jfloat, jint, jlong, jarray
-from java.lang import Integer, Long
+from java.lang import Integer, Long, Boolean
 from java.util import ArrayList, Locale
 from org.telegram.tgnet import TLRPC
 from org.telegram.messenger import (
@@ -35,6 +37,7 @@ from org.telegram.messenger import (
     MessageObject,
     MessagesController,
     MessagesStorage,
+    NotificationCenter,
     UserConfig,
 )
 
@@ -48,6 +51,14 @@ PLAY_WINDOW = 100
 DEEP_PAGES = 60
 
 EN = {
+    "Не удалось загрузить трек": "Could not load the track",
+    "Не удалось открыть выбор плейлиста": "Could not open the playlist picker",
+    "Скрыть каналы библиотеки из чатов": "Hide library channels from chats",
+    "Каналы из «Моей библиотеки» не показываются в списке чатов на этом телефоне. В Music Library они остаются": "Channels from «My library» are not shown in the chat list on this phone. They stay in Music Library",
+    "Скрытие из чатов: %s": "Hidden from chats: %s",
+    "выкл": "off",
+    "вкл, скрыто каналов: %d": "on, channels hidden: %d",
+    "не работает (%s)": "not working (%s)",
     "Каталог": "Catalog",
     "Моя библиотека": "My library",
     "Поиск": "Search",
@@ -66,8 +77,6 @@ EN = {
     "Добавьте канал или создайте плейлист": "Add a channel or create a playlist",
     "%d треков": "%d tracks",
     "треки загружаются…": "tracks are loading…",
-    "Слушать": "Play",
-    "Перемешать": "Shuffle",
     "В библиотеку": "Add to library",
     "В библиотеке": "In library",
     "Загружаю треки… %d": "Loading tracks… %d",
@@ -124,6 +133,18 @@ EN = {
     "Плейлистов: %d, каналов в библиотеке: %d": "Playlists: %d, library channels: %d",
     "Последние события:": "Recent events:",
     "да": "yes",
+    "нет группы комментариев": "no comments group",
+    "проверяю": "checking",
+    "отправлено в %s": "sent to %s",
+    "ошибка отправки: %s": "sending failed: %s",
+    "вступил в группу": "joined the group",
+    "ошибка вступления: %s": "joining failed: %s",
+    "прочитано %d, найдено %d": "read %d, found %d",
+    "Нет группы комментариев": "No comments group",
+    "Предложения приходят в группу комментариев канала каталога. Включите их: канал → Изменить → Обсуждение → привязать группу.": "Suggestions arrive in the catalog channel's comments group. Turn it on: channel → Edit → Discussion → link a group.",
+    "Группа предложений: %s": "Suggestions group: %s",
+    "Последнее предложение: %s": "Last suggestion: %s",
+    "Проверка предложений: %s": "Suggestions check: %s",
     "нет": "no",
     "Каталог — общий список каналов, его видят все. Любой может предложить канал, а появится он после одобрения владельца каталога.": "The catalog is a shared list of channels that everyone sees. Anyone can suggest a channel; it appears once the catalog owner approves it.",
 }
@@ -182,8 +203,19 @@ def ui(fn, delay=0):
         run_on_ui_thread(run)
 
 
+_SHEET = {"s": None}
+
+
 def _toast(kind, text):
     def show():
+        sheet = _SHEET["s"]
+        if sheet is not None:
+            try:
+                if sheet.alive():
+                    sheet.notify(text, kind)
+                    return
+            except Exception:
+                pass
         try:
             getattr(BulletinHelper, kind)(text)
         except Exception:
@@ -622,6 +654,7 @@ class Channels:
 class Library:
     def __init__(self, jf):
         self.jf = jf
+        self.on_live = None
         jf.data.setdefault("live", [])
         jf.data.setdefault("lists", [])
     def live(self):
@@ -633,10 +666,14 @@ class Library:
             if not self.has_live(u):
                 self.jf.data["live"].insert(0, u)
                 self.jf.touch()
+        if self.on_live is not None:
+            self.on_live()
     def remove_live(self, u):
         with self.jf.lock:
             self.jf.data["live"] = [x for x in self.jf.data["live"] if x.lower() != u.lower()]
             self.jf.touch()
+        if self.on_live is not None:
+            self.on_live()
     def lists(self):
         return list(self.jf.data["lists"])
     def get_list(self, lid):
@@ -696,6 +733,9 @@ class Catalog:
         self.suggestions = []
         self.loading = False
         self.error = ""
+        self.group_state = ""
+        self.last_send = ""
+        self.last_fetch = ""
     def entries(self):
         return list(self.jf.data["entries"])
     def has(self, u):
@@ -741,6 +781,22 @@ class _BackHook(MethodHook):
                 param.setResult(None)
         except Exception:
             mlog_exc("back")
+
+
+class _DialogsHook(MethodHook):
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+    def after_hooked_method(self, param):
+        if not self.plugin.hide_on:
+            return
+        try:
+            out = self.plugin.filter_dialogs(param)
+            if out is not None:
+                param.setResult(out)
+        except Exception as e:
+            self.plugin.hide_error = str(e)[:80]
+            mlog_exc("dialogs")
 
 
 KINDS = ("head", "action", "chan", "list", "track", "sugg", "empty")
@@ -842,10 +898,19 @@ class Sheet:
         root = LinearLayout(self.act)
         root.setOrientation(1)
         root.setBackground(self.rounded(self.c["bg"], self.dp(14)))
-        host = FrameLayout(self.act)
+        frame = FrameLayout(self.act)
         height = int(int(AndroidUtilities.displaySize.y) * 0.88) or self.dp(600)
-        root.addView(host, self.lp(-1, height))
+        root.addView(frame, self.lp(-1, height))
+        host = FrameLayout(self.act)
+        frame.addView(host, self.flp(-1, -1))
         self.host = host
+        note = self.text("", 14, _sgn(0xFFFFFFFF), bold=True, lines=3)
+        note.setGravity(17)
+        note.setPadding(self.dp(16), self.dp(10), self.dp(16), self.dp(10))
+        note.setVisibility(8)
+        frame.addView(note, self.flp(-2, -2, 81, (self.dp(16), 0, self.dp(16), self.dp(20))))
+        self.note = note
+        self.note_gen = 0
         b = BottomSheet.Builder(self.act)
         b.setCustomView(root)
         b.setApplyTopPadding(False)
@@ -862,7 +927,32 @@ class Sheet:
             self.dialog.setOnDismissListener(self.keep)
         except Exception:
             mlog_exc("dismiss")
+        _SHEET["s"] = self
         self.push(HomePage(self))
+    def alive(self):
+        try:
+            return self.dialog is not None and bool(self.dialog.isShowing())
+        except Exception:
+            return False
+    def notify(self, text, kind):
+        note = getattr(self, "note", None)
+        if note is None:
+            return
+        colors = {"show_error": 0xFFD9483B, "show_success": 0xFF2E9E57}
+        note.setBackground(self.rounded(_sgn(colors.get(kind, 0xF02C2C33)), self.dp(14)))
+        note.setText(text)
+        note.setVisibility(0)
+        note.setAlpha(jfloat(0.0))
+        note.setTranslationY(jfloat(float(self.dp(12))))
+        note.animate().alpha(jfloat(1.0)).translationY(jfloat(0.0)).setDuration(jlong(160)).start()
+        self.note_gen += 1
+        gen = self.note_gen
+
+        def hide():
+            if gen == self.note_gen:
+                note.animate().alpha(jfloat(0.0)).setDuration(jlong(220)).start()
+                ui(lambda: note.setVisibility(8) if gen == self.note_gen else None, 240)
+        ui(hide, 3200)
     def push(self, page):
         self.stack.append(page)
         self._show(page, 1)
@@ -893,6 +983,11 @@ class Sheet:
                 self.stack[-1].refresh()
             except Exception:
                 mlog_exc("refresh")
+    def rebind(self):
+        if self.stack:
+            ad = getattr(self.stack[-1], "adapter", None)
+            if ad is not None:
+                ad.set_items(ad.items)
     def header(self, title, actions=()):
         from android.widget import FrameLayout, LinearLayout
         bar = FrameLayout(self.act)
@@ -1085,17 +1180,29 @@ class Sheet:
         h["s"].setText(item["sub"])
         self.set_avatar(h, item["title"], item["title"], 0, color=0xFF8E85EE)
     def _make_track(self):
-        row = self._row(58)
-        num = self.text("", 13, self.c["gray"])
-        num.setGravity(5)
-        row.addView(num, self.lp(self.dp(30), -2))
-        t, s = self._two_lines(row, 10)
+        from android.widget import FrameLayout
+        row = self._row(62)
+        size = self.dp(46)
+        box = FrameLayout(self.act)
+        box.setBackground(self.rounded(self.c["field"], self.dp(8)))
+        note = self.icon("msg_filled_data_music", with_alpha(self.c["gray"], 0.6))
+        box.addView(note, self.flp(-1, -1))
+        img = None
+        try:
+            from org.telegram.ui.Components import BackupImageView
+            img = BackupImageView(self.act)
+            img.setRoundRadius(self.dp(8))
+            box.addView(img, self.flp(-1, -1))
+        except Exception:
+            img = None
+        row.addView(box, self.lp(size, size))
+        t, s = self._two_lines(row, 12)
         plus = self.icon("msg_add", self.c["gray"])
         plus.setFocusable(False)
         row.addView(plus, self.lp(self.dp(44), self.dp(44)))
-        return {"view": row, "t": t, "s": s, "num": num, "plus": plus}
+        return {"view": row, "t": t, "s": s, "img": img, "plus": plus, "ckey": None}
     def _bind_track(self, h, item):
-        h["num"].setText(str(item["n"]))
+        self.p.bind_cover(h, item["track"])
         h["t"].setText(item["title"])
         h["s"].setText(item["sub"])
         plus = h["plus"]
@@ -1186,6 +1293,8 @@ class Sheet:
         b.set_negative_button(tl("Отмена"), lambda bld, w: bld.dismiss())
         b.show()
     def add_to_list(self, track):
+        if self.p.save_sheet(self, track):
+            return
         lib = self.p.library
         lists = lib.lists()
 
@@ -1414,18 +1523,9 @@ class TrackPage:
         col.addView(bar, s.lp(-1, s.dp(56)))
         row = LinearLayout(s.act)
         row.setOrientation(0)
-        play = s.text(tl("Слушать"), 15, s.c["btn_text"], bold=True)
-        play.setGravity(17)
-        play.setBackground(s.rounded(s.c["btn"], s.dp(20)))
-        s.click(play, lambda: self.play(0, False))
-        row.addView(play, s.lp(0, s.dp(40), weight=1.0))
-        mix = s.text(tl("Перемешать"), 15, s.c["accent"], bold=True)
-        mix.setGravity(17)
-        mix.setBackground(s.rounded(0, s.dp(20), (s.dp(1), s.c["accent"])))
-        s.click(mix, lambda: self.play(0, True))
-        row.addView(mix, s.lp(0, s.dp(40), margins=(s.dp(8), 0, 0, 0), weight=1.0))
         self.extra_buttons(row)
-        col.addView(row, s.lp(-1, -2, margins=(s.dp(16), 0, s.dp(16), s.dp(10))))
+        if int(row.getChildCount()) > 0:
+            col.addView(row, s.lp(-1, -2, margins=(s.dp(16), 0, s.dp(16), s.dp(10))))
         self.status = s.text("", 13, s.c["gray"])
         col.addView(self.status, s.lp(-1, -2, margins=(s.dp(18), 0, s.dp(18), s.dp(6))))
         et, self.watch = s.search(tl("Поиск"), self.on_query)
@@ -1450,7 +1550,7 @@ class TrackPage:
         items = []
         for i, t in enumerate(shown):
             sub = (t["a"] or "—") + (" · " + clock(t["d"]) if t.get("d") else "")
-            items.append({"k": "track", "i": i, "n": i + 1, "title": t["t"], "sub": sub, "plus": self.plus_listener})
+            items.append({"k": "track", "i": i, "n": i + 1, "title": t["t"], "sub": sub, "plus": self.plus_listener, "track": t})
         if not items:
             items.append({"k": "empty", "title": tl("Ничего не найдено") if q else self.empty_text()})
         self.status.setText(self.status_text(len(all_tracks)))
@@ -1502,7 +1602,7 @@ class ChannelPage(TrackPage):
         self.lib_btn.setPadding(s.dp(12), 0, s.dp(12), 0)
         self.lib_btn.setBackground(s.rounded(0, s.dp(20), (s.dp(1), s.c["accent"])))
         s.click(self.lib_btn, self.toggle_library)
-        row.addView(self.lib_btn, s.lp(-2, s.dp(40), margins=(s.dp(8), 0, 0, 0)))
+        row.addView(self.lib_btn, s.lp(-2, s.dp(40)))
         self.paint_lib()
         s.p.channel_kick(self.u, deep=True)
     def paint_lib(self):
@@ -1586,7 +1686,12 @@ class SuggestionsPage:
             items.append({"k": "sugg", "i": i, "title": self.s.p.channels.title(x["u"]), "sub": sub,
                           "ok": self.ok_listener, "no": self.no_listener})
         if not items:
-            items.append({"k": "empty", "title": tl("Нет новых предложений")})
+            cat = self.s.p.catalog
+            if cat.chat is not None and cat.group is None and not cat.loading:
+                items.append({"k": "empty", "title": tl("Нет группы комментариев"),
+                              "sub": tl("Предложения приходят в группу комментариев канала каталога. Включите их: канал → Изменить → Обсуждение → привязать группу.")})
+            else:
+                items.append({"k": "empty", "title": tl("Нет новых предложений"), "sub": cat.last_fetch})
         self.adapter.set_items(items)
     def _act(self, v, approve):
         try:
@@ -1611,8 +1716,18 @@ class MusicLibraryPlugin(BasePlugin):
         self.f_channels = JsonFile(os.path.join(self.data_dir, "channels.json"), {}).load()
         self.f_library = JsonFile(os.path.join(self.data_dir, "library.json"), {}).load()
         self.catalog = Catalog(self.f_catalog)
+        diag = self.f_catalog.data.get("diag") or {}
+        self.catalog.group_state = diag.get("group", "")
+        self.catalog.last_send = diag.get("send", "")
+        self.catalog.last_fetch = diag.get("fetch", "")
+        saved_log = [x for x in (self.f_catalog.data.get("log") or []) if x not in _LOG]
+        _LOG[:0] = saved_log[-30:]
+        self._log_saved = _LOG[-1] if _LOG else None
         self.channels = Channels(self.f_channels)
         self.library = Library(self.f_library)
+        self.library.on_live = self._live_changed
+        self.hide_on = bool(self.get_setting("hide_chats", False))
+        self.hide_error = ""
         self.tg = TgApi()
         self.net = TaskRunner("net")
         self.index_q = TaskRunner("index")
@@ -1620,6 +1735,10 @@ class MusicLibraryPlugin(BasePlugin):
         self.index_q.start()
         self.sheet = None
         self._indexing = set()
+        self.msg_cache = OrderedDict()
+        self.msg_lock = threading.Lock()
+        self.cover_wanted = OrderedDict()
+        self.cover_miss = set()
         self._changed_at = 0.0
         self._stop = threading.Event()
         threading.Thread(target=self._tick, name="MusicLibrary-tick", daemon=True).start()
@@ -1627,6 +1746,9 @@ class MusicLibraryPlugin(BasePlugin):
 
     def on_plugin_unload(self):
         self._stop.set()
+        if self.hide_on:
+            self.hide_on = False
+            self._reload_chats()
         for r in (getattr(self, "net", None), getattr(self, "index_q", None)):
             if r is not None:
                 r.stop()
@@ -1647,9 +1769,144 @@ class MusicLibraryPlugin(BasePlugin):
             self.hook_method(m, _BackHook(self))
         except Exception:
             mlog_exc("back hook")
+        try:
+            from java.lang import Class
+            cls = Class.forName("org.telegram.ui.DialogsActivity", False, ApplicationLoader.applicationContext.getClassLoader())
+            m = cls.getDeclaredMethod("getDialogsArray", Integer.TYPE, Integer.TYPE, Integer.TYPE, Boolean.TYPE)
+            m.setAccessible(True)
+            self.hook_method(m, _DialogsHook(self))
+        except Exception as e:
+            self.hide_error = "hook: " + str(e)[:80]
+            mlog_exc("dialogs hook")
+        if self.hide_on:
+            self._reload_chats()
+
+    def hidden_ids(self):
+        out = []
+        for u in self.library.live():
+            cid = int((self.channels.get(u) or {}).get("id") or 0)
+            if cid > 0:
+                out.append(cid)
+        return out
+
+    def filter_dialogs(self, param):
+        ids = self.hidden_ids()
+        if not ids:
+            return None
+        args = param.args
+        if int(args[1]) not in (0, 7, 8):
+            return None
+        try:
+            if int(param.thisObject.getType()) != 0:
+                return None
+        except Exception:
+            pass
+        res = param.getResult()
+        if res is None or res.isEmpty():
+            return None
+        mc = MessagesController.getInstance(int(args[0]))
+        drop = ArrayList()
+        for cid in ids:
+            d = mc.dialogs_dict.get(-cid)
+            if d is not None and res.contains(d):
+                drop.add(d)
+        if drop.isEmpty():
+            return None
+        out = ArrayList(res)
+        out.removeAll(drop)
+        return out
+
+    def hidden_now(self):
+        n = 0
+        try:
+            mc = MessagesController.getInstance(self.account())
+            for cid in self.hidden_ids():
+                if mc.dialogs_dict.get(-cid) is not None:
+                    n += 1
+        except Exception:
+            pass
+        return n
+
+    def _reload_chats(self):
+        def go():
+            for acc in range(UserConfig.MAX_ACCOUNT_COUNT):
+                try:
+                    if UserConfig.getInstance(acc).isClientActivated():
+                        NotificationCenter.getInstance(acc).postNotificationName(NotificationCenter.dialogsNeedReload)
+                except Exception:
+                    mlog_exc("reload chats")
+        ui(go)
+
+    def _on_hide(self, value):
+        self.hide_on = bool(value)
+        self.hide_error = self.hide_error if self.hide_error.startswith("hook") else ""
+        self._reload_chats()
+
+    def _live_changed(self):
+        if self.hide_on:
+            self._reload_chats()
 
     def account(self):
         return UserConfig.selectedAccount
+
+    def api_alive(self):
+        stop = getattr(self, "_stop", None)
+        return stop is not None and not stop.is_set()
+
+    def api_lists(self):
+        return [{"id": x["id"], "name": x["name"], "tracks": [dict(t) for t in x["tracks"]]} for x in self.library.lists()]
+
+    def api_live(self):
+        out = []
+        for u in self.library.live():
+            rec = self.channels.get(u) or {}
+            out.append({"u": rec.get("u") or u, "id": int(rec.get("id") or 0), "title": rec.get("title") or "@" + u,
+                        "count": self.channels.count(u)})
+        return out
+
+    def api_add_track(self, lid, track):
+        if self.library.get_list(lid) is None:
+            return "missing"
+        t = {"u": str(track.get("u") or "c%d" % int(track.get("c") or 0)), "c": int(track.get("c") or 0), "m": int(track["m"]),
+             "a": str(track.get("a") or ""), "t": str(track.get("t") or ""), "d": int(track.get("d") or 0)}
+        if not self.library.add_track(lid, t):
+            return "exists"
+        self.save_soon()
+        self.changed()
+        return "added"
+
+    def api_remove_track(self, lid, cid, mid):
+        x = self.library.get_list(lid)
+        if x is None:
+            return "missing"
+        cid, mid = int(cid), int(mid)
+        hit = []
+        for t in x["tracks"]:
+            if int(t["m"]) != mid:
+                continue
+            c = int(t.get("c") or 0) or int((self.channels.get(t["u"]) or {}).get("id") or 0)
+            if c == cid:
+                hit.append(t["u"])
+        if not hit:
+            return "missing"
+        for u in hit:
+            self.library.remove_track(lid, u, mid)
+        self.save_soon()
+        self.changed()
+        return "removed"
+
+    def api_has_track(self, lid, cid, mid):
+        x = self.library.get_list(lid)
+        if x is None:
+            return False
+        cid, mid = int(cid), int(mid)
+        for t in x["tracks"]:
+            if int(t["m"]) != mid:
+                continue
+            c = int(t.get("c") or 0) or int((self.channels.get(t["u"]) or {}).get("id") or 0)
+            if c == cid:
+                return True
+        return False
 
     def catalog_name(self):
         return CATALOG
@@ -1661,6 +1918,10 @@ class MusicLibraryPlugin(BasePlugin):
             return False
 
     def flush(self):
+        if getattr(self, "f_catalog", None) is not None and _LOG and _LOG[-1] != getattr(self, "_log_saved", None):
+            self.f_catalog.data["log"] = list(_LOG[-30:])
+            self._log_saved = _LOG[-1]
+            self.f_catalog.touch()
         for f in (getattr(self, "f_catalog", None), getattr(self, "f_channels", None), getattr(self, "f_library", None)):
             if f is not None:
                 f.save()
@@ -1724,6 +1985,8 @@ class MusicLibraryPlugin(BasePlugin):
     def sheet_closed(self, sheet):
         if self.sheet is sheet:
             self.sheet = None
+        if _SHEET["s"] is sheet:
+            _SHEET["s"] = None
 
     def indexing(self, u):
         return u.lower() in self._indexing
@@ -1752,6 +2015,7 @@ class MusicLibraryPlugin(BasePlugin):
                     msgs, count = self.tg.search_music(acc, chat, offset_id=offset, min_id=rec["max"])
                     rows = [m for m in (extract_meta(x) for x in msgs) if m]
                     self.channels.merge(u, rows)
+                    self.remember(u, msgs)
                     if count:
                         rec["count"] = max(int(count), len(rec["tracks"]))
                     self.changed()
@@ -1765,6 +2029,7 @@ class MusicLibraryPlugin(BasePlugin):
                     msgs, count = self.tg.search_music(acc, chat, offset_id=offset)
                     rows = [m for m in (extract_meta(x) for x in msgs) if m]
                     self.channels.merge(u, rows)
+                    self.remember(u, msgs)
                     rec["count"] = max(int(count or 0), len(rec["tracks"]))
                     self.changed()
                     if len(msgs) < 100 or (offset and min(int(x.id) for x in msgs) >= offset):
@@ -1783,6 +2048,118 @@ class MusicLibraryPlugin(BasePlugin):
         finally:
             self._indexing.discard(key)
             self.changed()
+
+    def remember(self, u, msgs):
+        key = u.lower()
+        with self.msg_lock:
+            for m in msgs:
+                k = (key, int(m.id))
+                if k not in self.msg_cache:
+                    self.msg_cache[k] = m
+                self.msg_cache.move_to_end(k)
+            while len(self.msg_cache) > 2500:
+                self.msg_cache.popitem(last=False)
+
+    def cover_object(self, k):
+        with self.msg_lock:
+            m = self.msg_cache.get(k)
+            if m is not None:
+                self.msg_cache.move_to_end(k)
+        if m is None or isinstance(m, tuple):
+            return m[1] if isinstance(m, tuple) else None
+        try:
+            mo = MessageObject(self.account(), m, False, False)
+        except Exception:
+            mlog_exc("cover object")
+            return None
+        with self.msg_lock:
+            self.msg_cache[k] = ("mo", mo)
+        return mo
+
+    def bind_cover(self, holder, t):
+        img = holder.get("img")
+        if img is None:
+            return
+        k = (t["u"].lower(), int(t["m"]))
+        holder["ckey"] = k
+        mo = self.cover_object(k)
+        if mo is None:
+            img.setImageDrawable(None)
+            if k not in self.cover_miss:
+                self.want_cover(k, t)
+            return
+        self.apply_cover(img, mo)
+
+    def apply_cover(self, img, mo):
+        try:
+            from org.telegram.messenger import FileLoader, ImageLocation
+            doc = mo.getDocument()
+            thumbs = doc.thumbs if doc is not None else None
+            thumb = FileLoader.getClosestPhotoSizeWithSize(thumbs, 90) if thumbs is not None and thumbs.size() > 0 else None
+            if thumb is not None:
+                img.setImage(ImageLocation.getForDocument(thumb, doc), "46_46", None, None, mo)
+                return
+        except Exception:
+            mlog_exc("cover thumb")
+        try:
+            url = mo.getArtworkUrl(True)
+            if url:
+                img.setImage(str(url), "46_46", None)
+                return
+        except Exception:
+            pass
+        img.setImageDrawable(None)
+
+    def want_cover(self, k, t):
+        with self.msg_lock:
+            self.cover_wanted[k] = (t["u"], t.get("c", 0))
+            self.cover_wanted.move_to_end(k)
+            while len(self.cover_wanted) > 60:
+                self.cover_wanted.popitem(last=False)
+        if not getattr(self, "_cover_soon", False):
+            self._cover_soon = True
+            ui(self._cover_go, 120)
+
+    def _cover_go(self):
+        self._cover_soon = False
+        self.net.submit("covers", self._covers_bg)
+
+    def _covers_bg(self):
+        acc = self.account()
+        with self.msg_lock:
+            wanted, self.cover_wanted = self.cover_wanted, OrderedDict()
+        by_ch = {}
+        for (key, mid), (u, cid) in reversed(list(wanted.items())):
+            by_ch.setdefault(key, [u, cid, []])[2].append(mid)
+        got = False
+        for key, (u, cid, mids) in by_ch.items():
+            try:
+                rec = self.channels.get(u) or {}
+                chat = self.tg.chat(acc, rec.get("id") or cid, u)
+                if chat is None:
+                    continue
+                msgs = self.tg.messages(acc, chat, mids[:100])
+                self.remember(u, msgs)
+                have = {int(m.id) for m in msgs if extract_meta(m)}
+                for mid in mids:
+                    if mid not in have:
+                        self.cover_miss.add((key, mid))
+                got = got or bool(have)
+            except TgError as e:
+                mlog("обложки @%s: %s" % (u, e.text))
+            except Exception:
+                mlog_exc("covers")
+        if got:
+            ui(self._rebind)
+        with self.msg_lock:
+            more = bool(self.cover_wanted)
+        if more:
+            ui(self._cover_go, 300)
+
+    def _rebind(self):
+        sheet = self.sheet
+        if sheet is not None:
+            sheet.rebind()
 
     def catalog_kick(self, force=False):
         name = self.catalog_name()
@@ -1821,14 +2198,15 @@ class MusicLibraryPlugin(BasePlugin):
                 offset = min(int(m.id) for m in msgs)
             cat.set_entries(parse_catalog(posts))
             cat.error = ""
-            try:
-                cat.group = self.tg.linked_group(acc, chat)
-            except TgError as e:
-                mlog("группа каталога: " + e.text)
+            self._find_group(acc)
             if cat.owner and cat.group is not None:
                 msgs = self.tg.history(acc, cat.group, limit=100)
                 cat.suggestions = parse_suggestions([(int(m.id), str(getattr(m, "message", "") or "")) for m in msgs],
                                                     [e["u"] for e in cat.entries()])
+                cat.last_fetch = time.strftime("%d.%m %H:%M") + " · " + tl("прочитано %d, найдено %d") % (len(msgs), len(cat.suggestions))
+                mlog("предложения: прочитано %d сообщений, найдено %d" % (len(msgs), len(cat.suggestions)))
+                self._save_diag()
+            mlog("каталог: записей %d, группа %s, владелец %s" % (len(cat.entries()), cat.group_state or "—", "да" if cat.owner else "нет"))
             self.changed()
             self._catalog_details()
         except TgError as e:
@@ -1839,6 +2217,36 @@ class MusicLibraryPlugin(BasePlugin):
         finally:
             cat.loading = False
             self.changed()
+
+    def _note(self, u, reason):
+        self.catalog.last_send = time.strftime("%d.%m %H:%M") + " · @" + str(u) + " · " + str(reason)
+        mlog("предложение @%s: %s" % (u, reason))
+        self._save_diag()
+
+    def _save_diag(self):
+        cat = self.catalog
+        self.f_catalog.data["diag"] = {"group": cat.group_state, "send": cat.last_send, "fetch": cat.last_fetch}
+        self.f_catalog.touch()
+
+    def _find_group(self, acc):
+        cat = self.catalog
+        if cat.chat is None:
+            return None
+        try:
+            cat.group = self.tg.linked_group(acc, cat.chat)
+        except TgError as e:
+            cat.group = None
+            cat.group_state = e.text
+            mlog("группа каталога: " + e.text)
+            return None
+        if cat.group is None:
+            cat.group_state = tl("нет группы комментариев")
+            mlog("у канала каталога нет группы комментариев")
+        else:
+            name = chat_username(cat.group)
+            cat.group_state = ("@" + name) if name else str(cat.group.title or cat.group.id)
+        self._save_diag()
+        return cat.group
 
     def _catalog_details(self):
         acc = self.account()
@@ -1882,31 +2290,38 @@ class MusicLibraryPlugin(BasePlugin):
 
     def _check_channel(self, u):
         acc = self.account()
+        reason = None
+        chat = None
         try:
             chat = self.tg.resolve(acc, u)
-        except TgError:
-            chat = None
-        if chat is None:
-            toast_err(tl("Канал не найден"))
-            return None
-        if not is_broadcast(chat):
-            toast_err(tl("Это не канал"))
-            return None
-        _, count = self.tg.search_music(acc, chat, limit=1)
-        if int(count or 0) < MIN_TRACKS:
-            toast_err(tl("В канале меньше %d треков") % MIN_TRACKS)
-            return None
+        except TgError as e:
+            reason = tl("Канал не найден") + " (" + e.text + ")"
+        if reason is None and chat is None:
+            reason = tl("Канал не найден")
+        if reason is None and not is_broadcast(chat):
+            reason = tl("Это не канал")
+        count = 0
+        if reason is None:
+            try:
+                _, count = self.tg.search_music(acc, chat, limit=1)
+            except TgError as e:
+                reason = e.text
+        if reason is None and int(count or 0) < MIN_TRACKS:
+            reason = (tl("В канале меньше %d треков") % MIN_TRACKS) + " (%d)" % int(count or 0)
+        if reason is not None:
+            toast_err(reason)
+            return None, None, reason
         name = chat_username(chat) or u
         self.channels.info(name, int(chat.id), str(chat.title or ""), name)
         self.channels.ensure(name)["count"] = int(count)
-        return chat, name
+        return chat, name, None
 
     def add_to_library(self, u):
         def bg():
-            got = self._check_channel(u)
-            if got is None:
+            chat, name, reason = self._check_channel(u)
+            if reason is not None:
+                mlog("в библиотеку @%s: %s" % (u, reason))
                 return
-            chat, name = got
             self.library.add_live(name)
             self.save_soon()
             toast_ok(tl("Добавлено в библиотеку: %s") % str(chat.title or name))
@@ -1918,17 +2333,20 @@ class MusicLibraryPlugin(BasePlugin):
     def suggest(self, u):
         def bg():
             cat = self.catalog
+            self._note(u, tl("проверяю"))
             if cat.chat is None:
                 self._catalog_sync()
             if cat.has(u):
+                self._note(u, tl("Канал уже в каталоге"))
                 toast_info(tl("Канал уже в каталоге"))
                 return
-            got = self._check_channel(u)
-            if got is None:
+            chat, name, reason = self._check_channel(u)
+            if reason is not None:
+                self._note(u, reason)
                 return
-            chat, name = got
-            group = cat.group
+            group = cat.group or self._find_group(self.account())
             if group is None:
+                self._note(name, tl("нет группы комментариев"))
                 toast_err(tl("У канала каталога нет группы для предложений (включите комментарии)"))
                 return
             self._send_suggestion(group, name, chat)
@@ -1940,8 +2358,10 @@ class MusicLibraryPlugin(BasePlugin):
         text = "%s @%s\n%s" % (SUGGEST_TAG, name, str(chat.title or ""))
         try:
             self.tg.send_text(acc, group, text)
+            self._note(name, tl("отправлено в %s") % self.catalog.group_state)
             toast_ok(tl("Предложение отправлено, канал появится после одобрения"))
         except TgError as e:
+            self._note(name, tl("ошибка отправки: %s") % e.text)
             need_join = any(x in e.text for x in ("CHAT_WRITE_FORBIDDEN", "USER_NOT_PARTICIPANT", "CHAT_GUEST_SEND_FORBIDDEN", "CHANNEL_PRIVATE"))
             if need_join and not joined:
                 ui(lambda: self._ask_join(group, name, chat))
@@ -1949,21 +2369,36 @@ class MusicLibraryPlugin(BasePlugin):
                 toast_err(tl("Не удалось отправить: %s") % e.text)
 
     def _ask_join(self, group, name, chat):
-        sheet = self.sheet
-        if sheet is None:
-            return
-
         def go():
             def bg():
                 try:
                     self.tg.join(self.account(), group)
+                    self._note(name, tl("вступил в группу"))
                 except TgError as e:
                     if "ALREADY" not in e.text:
+                        self._note(name, tl("ошибка вступления: %s") % e.text)
                         toast_err(tl("Не удалось отправить: %s") % e.text)
                         return
                 self._send_suggestion(group, name, chat, joined=True)
             self.net.submit("join", bg)
-        sheet.confirm(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"), tl("Вступить"), go)
+        sheet = self.sheet
+        if sheet is not None:
+            sheet.confirm(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"), tl("Вступить"), go)
+            return
+        frag = get_last_fragment()
+        act = frag.getParentActivity() if frag is not None else None
+        if act is None:
+            toast_err(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"))
+            return
+        b = AlertDialogBuilder(act)
+        b.set_title(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"))
+
+        def ok(bld, w):
+            bld.dismiss()
+            go()
+        b.set_positive_button(tl("Вступить"), ok)
+        b.set_negative_button(tl("Отмена"), lambda bld, w: bld.dismiss())
+        b.show()
 
     def moderate(self, sugg, approve):
         def bg():
@@ -2002,6 +2437,83 @@ class MusicLibraryPlugin(BasePlugin):
                 toast_err(tl("Не удалось отправить: %s") % e2.text)
         self.net.submit("rm:" + u.lower(), bg)
 
+    def player_skins(self):
+        inst = getattr(self, "_skins", None)
+        mod = None
+        for m in list(sys.modules.values()):
+            if getattr(m, "__id__", None) == "player_skins" or isinstance(getattr(m, "PlayerSkinsPlugin", None), type):
+                mod = m
+                break
+        cls = getattr(mod, "PlayerSkinsPlugin", None) if mod is not None else None
+        if cls is None:
+            self._skins = None
+            return None
+        if inst is not None and type(inst) is cls:
+            return inst
+        import gc
+        for obj in gc.get_referrers(cls):
+            if type(obj) is cls and hasattr(obj, "api_save_sheet"):
+                self._skins = obj
+                return obj
+        return None
+
+    def track_object(self, track, done):
+        acc = self.account()
+        key = (str(track["u"]).lower(), int(track["m"]))
+
+        def build(m):
+            if isinstance(m, tuple):
+                mo = m[1]
+                ui(lambda: done(mo))
+                return
+            try:
+                mo = MessageObject(acc, m, False, True)
+            except Exception:
+                mlog_exc("message object")
+                toast_err(tl("Не удалось загрузить трек"))
+                return
+            ui(lambda: done(mo))
+
+        def bg():
+            try:
+                u = track["u"]
+                rec = self.channels.get(u) or {}
+                chat = self.tg.chat(acc, rec.get("id") or track.get("c"), u)
+                if chat is None:
+                    toast_err(tl("Не удалось загрузить трек"))
+                    return
+                mc = MessagesController.getInstance(acc)
+                ui(lambda: mc.putChat(chat, True))
+                with self.msg_lock:
+                    msg = self.msg_cache.get(key)
+                if msg is None:
+                    got = [m for m in self.tg.messages(acc, chat, [int(track["m"])]) if extract_meta(m)]
+                    if not got:
+                        toast_err(tl("Не удалось загрузить трек"))
+                        return
+                    self.remember(u, got)
+                    msg = got[0]
+                build(msg)
+            except TgError as e:
+                mlog("track @%s: %s" % (track.get("u"), e.text))
+                toast_err(tl("Не удалось загрузить трек"))
+        self.net.submit("track:%s:%d" % key, bg)
+
+    def save_sheet(self, sheet, track):
+        sk = self.player_skins()
+        if sk is None:
+            return False
+
+        def show(mo):
+            try:
+                act = sheet.act if sheet.alive() else None
+                if act is None or not sk.api_save_sheet(act, mo, None):
+                    toast_err(tl("Не удалось открыть выбор плейлиста"))
+            except Exception:
+                mlog_exc("save sheet")
+        self.track_object(track, show)
+        return True
+
     def play(self, tracks, start=0, shuffle=False):
         order = list(range(len(tracks)))
         if shuffle:
@@ -2034,6 +2546,7 @@ class MusicLibraryPlugin(BasePlugin):
                     for msg in self.tg.messages(acc, chat, mids[i:i + 100]):
                         if extract_meta(msg):
                             found[(key, int(msg.id))] = msg
+                            self.remember(u, [msg])
                 missing = [m for m in mids if (key, m) not in found]
                 if missing:
                     self.channels.drop(u, missing)
@@ -2077,6 +2590,8 @@ class MusicLibraryPlugin(BasePlugin):
                  subtext=tl("Общий каталог плагина. Нажмите, чтобы открыть канал"), on_click=lambda v: ui(self.open_catalog_channel)),
             Switch(key="auto_update", text=tl("Обновлять каналы"), default=True,
                    subtext=tl("Раз в 6 часов догружать новые треки из каналов библиотеки и каталога")),
+            Switch(key="hide_chats", text=tl("Скрыть каналы библиотеки из чатов"), default=False, on_change=self._on_hide,
+                   subtext=tl("Каналы из «Моей библиотеки» не показываются в списке чатов на этом телефоне. В Music Library они остаются")),
             Divider(text=tl("Каталог — общий список каналов, его видят все. Любой может предложить канал, а появится он после одобрения владельца каталога.")),
             Text(text=tl("Диагностика"), icon="msg_info", on_click=lambda v: ui(self.diagnostics)),
         ]
@@ -2104,8 +2619,13 @@ class MusicLibraryPlugin(BasePlugin):
             tl("Версия: %s") % __version__,
             tl("Каталог: %s, записей %d, вы владелец: %s") % ("@" + CATALOG, len(self.catalog.entries()),
                                                               tl("да") if self.is_owner() else tl("нет")),
+            tl("Группа предложений: %s") % (self.catalog.group_state or "—"),
+            tl("Последнее предложение: %s") % (self.catalog.last_send or "—"),
+            tl("Проверка предложений: %s") % (self.catalog.last_fetch or "—"),
             tl("Каналов с треками: %d, треков: %d") % (chans, tracks),
             tl("Плейлистов: %d, каналов в библиотеке: %d") % (len(self.library.lists()), len(self.library.live())),
+            tl("Скрытие из чатов: %s") % (tl("не работает (%s)") % self.hide_error if self.hide_error
+                                          else (tl("вкл, скрыто каналов: %d") % self.hidden_now() if self.hide_on else tl("выкл"))),
             "",
             tl("Последние события:"),
         ] + _LOG[-15:]
