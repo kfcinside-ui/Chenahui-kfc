@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов\n• Кнопка «+» у трека сохраняет его в плейлист; с плагином «Скины плеера» открывается его панель «Сохранить в», повторный тап убирает трек\n• Нажатие на трек включает его и следующие во встроенном плеере\n• Каналы из библиотеки можно скрыть из списка чатов (в настройках)\n• Плейлисты доступны в «Моей волне» и «Скинах плеера»\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels\n• The «+» button on a track saves it to a playlist; with the Player Skins plugin it opens its «Save to» sheet, where a second tap removes the track\n• A tap on a track plays it and the ones after it in the built-in player\n• Library channels can be hidden from the chat list (in the settings)\n• Playlists are available in My Wave and Player Skins\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.0.11"
+__version__ = "1.1.0"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -42,6 +42,7 @@ from org.telegram.messenger import (
 )
 
 CATALOG = "gfdhinbdthtest"
+HERO_STICKERS = "for_525f3_by_TgEmodziBot"
 OWNER_ID = 5665120361
 CATALOG_TAG = "#playlist"
 SUGGEST_TAG = "#suggest"
@@ -51,6 +52,10 @@ PLAY_WINDOW = 100
 DEEP_PAGES = 60
 
 EN = {
+    "Музыкальные Telegram-каналы как плейлисты — слушайте и собирайте свою библиотеку": "Music Telegram channels as playlists: listen and build your own library",
+    "Все треки": "All tracks",
+    "Открыть канал в Telegram": "Open the channel in Telegram",
+    "Удалить плейлист": "Delete playlist",
     "Не удалось загрузить трек": "Could not load the track",
     "Не удалось открыть выбор плейлиста": "Could not open the playlist picker",
     "Скрыть каналы библиотеки из чатов": "Hide library channels from chats",
@@ -799,7 +804,7 @@ class _DialogsHook(MethodHook):
             mlog_exc("dialogs")
 
 
-KINDS = ("head", "action", "chan", "list", "track", "sugg", "empty")
+KINDS = ("hero", "head", "action", "chan", "list", "track", "sugg", "empty")
 CLICKABLE = ("action", "chan", "list", "track")
 
 
@@ -822,14 +827,19 @@ class Sheet:
                 return int(Theme.getColor(getattr(Theme, name)))
             except Exception:
                 return _sgn(fallback)
+        text = col("key_windowBackgroundWhiteBlackText", 0xFFFFFFFF)
         return {
-            "bg": col("key_windowBackgroundWhite", 0xFF1C1C1E),
-            "text": col("key_windowBackgroundWhiteBlackText", 0xFFFFFFFF),
+            "page": col("key_windowBackgroundGray", 0xFF000000),
+            "bg": col("key_windowBackgroundWhite", 0xFF151517),
+            "text": text,
             "gray": col("key_windowBackgroundWhiteGrayText", 0xFF8E8E93),
+            "section": with_alpha(text, 0.72),
             "accent": col("key_windowBackgroundWhiteBlueText", 0xFF4FA3F7),
             "btn": col("key_featuredStickers_addButton", 0xFF4FA3F7),
             "btn_text": col("key_featuredStickers_buttonText", 0xFFFFFFFF),
             "field": col("key_windowBackgroundGray", 0xFF101012),
+            "chip": with_alpha(text, 0.09),
+            "danger": col("key_text_RedRegular", 0xFFE5534B),
         }
     def text(self, s, sp, color, bold=False, lines=1):
         from android.widget import TextView
@@ -892,15 +902,107 @@ class Sheet:
                 mlog_exc("click")
         view.setOnClickListener(OnClickListener(handler))
         return view
+    def radii_bg(self, color, top, bottom):
+        from android.graphics.drawable import GradientDrawable
+        d = GradientDrawable()
+        d.setColor(jint(color))
+        d.setCornerRadii(jarray(jfloat)([float(top)] * 4 + [float(bottom)] * 4))
+        return d
+    def ripple(self, top, bottom):
+        try:
+            from android.graphics.drawable import RippleDrawable
+            from android.content.res import ColorStateList
+            return RippleDrawable(ColorStateList.valueOf(jint(with_alpha(self.c["text"], 0.12))), None, self.radii_bg(_sgn(0xFFFFFFFF), top, bottom))
+        except Exception:
+            return None
+    def circle(self, icon, fn, size=48):
+        btn = self.icon(icon, self.c["text"])
+        btn.setBackground(self.rounded(self.c["bg"], self.dp(size) // 2))
+        rp = self.ripple(self.dp(size) // 2, self.dp(size) // 2)
+        if rp is not None:
+            try:
+                btn.setForeground(rp)
+            except Exception:
+                pass
+        self.click(btn, fn)
+        return btn
+    def pill(self, actions):
+        from android.widget import LinearLayout
+        row = LinearLayout(self.act)
+        row.setOrientation(0)
+        row.setGravity(16)
+        row.setBackground(self.rounded(self.c["bg"], self.dp(24)))
+        row.setPadding(self.dp(4), 0, self.dp(4), 0)
+        for name, fn in actions:
+            iv = self.icon(name, self.c["text"])
+            rp = self.ripple(self.dp(20), self.dp(20))
+            if rp is not None:
+                try:
+                    iv.setForeground(rp)
+                except Exception:
+                    pass
+            self.click(iv, fn)
+            row.addView(iv, self.lp(self.dp(44), self.dp(48)))
+        return row
+    def badge(self, size=20):
+        iv = self.icon("msg_filled_data_music", self.c["gray"], size)
+        iv.setBackground(self.rounded(self.c["chip"], self.dp(size) // 2))
+        return iv
+    def tile(self, size):
+        from android.widget import FrameLayout
+        box = FrameLayout(self.act)
+        box.setBackground(self.rounded(with_alpha(self.c["accent"], 0.18), self.dp(14)))
+        box.addView(self.icon("msg_filled_data_music", self.c["accent"]), self.flp(-1, -1))
+        return box
+    def set_sticker(self, img, doc):
+        from org.telegram.messenger import ImageLocation
+        mime = str(getattr(doc, "mime_type", "") or "")
+        ext = "tgs" if "tgsticker" in mime else ("webm" if "webm" in mime else "webp")
+        loc = ImageLocation.getForDocument(doc)
+        try:
+            img.setImage(loc, "150_150", ext, None, doc)
+        except Exception:
+            img.setImage(loc, "150_150", None, doc)
+        try:
+            img.getImageReceiver().setAutoRepeat(1)
+        except Exception:
+            pass
+    def page_bar(self, page, title, sub, lead=None, actions=(), badge=False):
+        from android.widget import LinearLayout
+        bar = LinearLayout(self.act)
+        bar.setOrientation(0)
+        bar.setGravity(16)
+        bar.setPadding(self.dp(12), self.dp(10), self.dp(12), self.dp(10))
+        bar.addView(self.circle("ic_ab_back", self.pop), self.lp(self.dp(48), self.dp(48)))
+        if lead is not None:
+            bar.addView(lead, self.lp(self.dp(52), self.dp(52), margins=(self.dp(12), 0, 0, 0)))
+        col = LinearLayout(self.act)
+        col.setOrientation(1)
+        line = LinearLayout(self.act)
+        line.setOrientation(0)
+        line.setGravity(16)
+        t = self.text(title, 20, self.c["text"], bold=True)
+        line.addView(t, self.lp(-2, -2, weight=None))
+        if badge:
+            line.addView(self.badge(20), self.lp(self.dp(20), self.dp(20), margins=(self.dp(6), 0, 0, 0)))
+        col.addView(line, self.lp(-1, -2))
+        st = self.text(sub or "", 15, self.c["gray"])
+        col.addView(st, self.lp(-1, -2, margins=(0, self.dp(1), 0, 0)))
+        if not sub:
+            st.setVisibility(8)
+        bar.addView(col, self.lp(0, -2, margins=(self.dp(12), 0, self.dp(8), 0), weight=1.0))
+        if actions:
+            bar.addView(self.pill(actions), self.lp(-2, self.dp(48)))
+        return bar, t, st
     def open(self):
         from org.telegram.ui.ActionBar import BottomSheet
         from android.widget import LinearLayout, FrameLayout
         root = LinearLayout(self.act)
         root.setOrientation(1)
-        root.setBackground(self.rounded(self.c["bg"], self.dp(14)))
+        root.setBackgroundColor(jint(self.c["page"]))
+        root.setMinimumHeight(self.dp(4000))
         frame = FrameLayout(self.act)
-        height = int(int(AndroidUtilities.displaySize.y) * 0.88) or self.dp(600)
-        root.addView(frame, self.lp(-1, height))
+        root.addView(frame, self.lp(-1, 0, weight=1.0))
         host = FrameLayout(self.act)
         frame.addView(host, self.flp(-1, -1))
         self.host = host
@@ -916,6 +1018,10 @@ class Sheet:
         b.setApplyTopPadding(False)
         b.setApplyBottomPadding(False)
         self.dialog = b.show()
+        try:
+            self.dialog.setCanDismissWithSwipe(False)
+        except Exception:
+            pass
         try:
             from java import jclass, dynamic_proxy
             sheet = self
@@ -989,21 +1095,7 @@ class Sheet:
             if ad is not None:
                 ad.set_items(ad.items)
     def header(self, title, actions=()):
-        from android.widget import FrameLayout, LinearLayout
-        bar = FrameLayout(self.act)
-        if len(self.stack) > 1:
-            back = self.icon("ic_ab_back", self.c["text"])
-            self.click(back, self.pop)
-            bar.addView(back, self.flp(self.dp(48), self.dp(48), 3 | 16, (self.dp(4), 0, 0, 0)))
-        t = self.text(title, 18, self.c["text"], bold=True)
-        bar.addView(t, self.flp(-2, -2, 3 | 16, (self.dp(60 if len(self.stack) > 1 else 20), 0, self.dp(56 * max(1, len(actions))), 0)))
-        row = LinearLayout(self.act)
-        row.setOrientation(0)
-        for name, fn in actions:
-            iv = self.icon(name, self.c["text"])
-            self.click(iv, fn)
-            row.addView(iv, self.lp(self.dp(48), self.dp(48)))
-        bar.addView(row, self.flp(-2, -2, 5 | 16, (0, 0, self.dp(4), 0)))
+        bar, t, _ = self.page_bar(None, title, None, actions=actions)
         return bar, t
     def search(self, hint, on_change):
         from android.widget import EditText
@@ -1014,8 +1106,8 @@ class Sheet:
         et.setTextSize(15.0)
         et.setTextColor(jint(self.c["text"]))
         et.setHintTextColor(jint(self.c["gray"]))
-        et.setBackground(self.rounded(self.c["field"], self.dp(12)))
-        et.setPadding(self.dp(14), self.dp(8), self.dp(14), self.dp(8))
+        et.setBackground(self.rounded(self.c["bg"], self.dp(24)))
+        et.setPadding(self.dp(20), self.dp(12), self.dp(20), self.dp(12))
 
         class _Watch(dynamic_proxy(jclass("android.text.TextWatcher"))):
             def beforeTextChanged(self, s, a, b, c):
@@ -1119,102 +1211,199 @@ class Sheet:
             self.holders[tag] = holder
         getattr(self, "_bind_" + kind)(holder, item)
         return holder["view"]
-    def _row(self, height):
-        from android.widget import LinearLayout
-        from android.widget import AbsListView
-        row = LinearLayout(self.act)
-        row.setOrientation(0)
-        row.setGravity(16)
-        row.setPadding(self.dp(16), 0, self.dp(10), 0)
-        row.setMinimumHeight(self.dp(height))
-        row.setLayoutParams(AbsListView.LayoutParams(-1, -2))
-        return row
-    def _make_head(self):
-        row = self._row(40)
-        t = self.text("", 14, self.c["accent"], bold=True)
-        row.addView(t, self.lp(-1, -2, margins=(0, self.dp(14), 0, self.dp(4))))
-        return {"view": row, "t": t}
-    def _bind_head(self, h, item):
-        h["t"].setText(item["title"])
-    def _make_action(self):
-        row = self._row(52)
-        ic = self.icon("msg_add", self.c["accent"])
-        row.addView(ic, self.lp(self.dp(40), self.dp(40)))
-        t = self.text("", 15, self.c["accent"], bold=True)
-        row.addView(t, self.lp(0, -2, margins=(self.dp(14), 0, 0, 0), weight=1.0))
-        return {"view": row, "t": t, "ic": ic}
-    def _bind_action(self, h, item):
-        h["t"].setText(item["title"])
-    def _two_lines(self, row, margin_left=12):
+    def _card(self, pad_v=12):
+        from android.widget import FrameLayout, LinearLayout, AbsListView
+        outer = FrameLayout(self.act)
+        outer.setLayoutParams(AbsListView.LayoutParams(-1, -2))
+        outer.setPadding(self.dp(12), 0, self.dp(12), self.dp(3))
+        card = LinearLayout(self.act)
+        card.setOrientation(0)
+        card.setGravity(16)
+        card.setPadding(self.dp(16), self.dp(pad_v), self.dp(12), self.dp(pad_v))
+        try:
+            card.setDuplicateParentStateEnabled(True)
+        except Exception:
+            pass
+        outer.addView(card, self.flp(-1, -2))
+        return outer, card
+    def _shape(self, h, pos):
+        if h.get("pos") == pos:
+            return
+        h["pos"] = pos
+        big, small = self.dp(24), self.dp(6)
+        top = big if pos in ("first", "single") else small
+        bottom = big if pos in ("last", "single") else small
+        h["card"].setBackground(self.radii_bg(self.c["bg"], top, bottom))
+        rp = self.ripple(top, bottom)
+        if rp is not None:
+            try:
+                h["card"].setForeground(rp)
+            except Exception:
+                pass
+        h["view"].setPadding(self.dp(12), 0, self.dp(12), self.dp(16) if pos in ("last", "single") else self.dp(3))
+    def _lines(self, card, title_sp=18, chip=False, badge=False):
         from android.widget import LinearLayout
         col = LinearLayout(self.act)
         col.setOrientation(1)
-        t = self.text("", 15, self.c["text"])
-        s = self.text("", 13, self.c["gray"])
-        col.addView(t, self.lp(-1, -2))
-        col.addView(s, self.lp(-1, -2, margins=(0, self.dp(2), 0, 0)))
-        row.addView(col, self.lp(0, -2, margins=(self.dp(margin_left), self.dp(8), 0, self.dp(8)), weight=1.0))
-        return t, s
-    def _make_chan(self):
-        row = self._row(64)
-        size = self.dp(46)
-        box, letter, img = self.avatar(size)
-        row.addView(box, self.lp(size, size))
-        t, s = self._two_lines(row)
-        return {"view": row, "t": t, "s": s, "box": box, "letter": letter, "img": img, "size": size}
-    def _bind_chan(self, h, item):
-        h["t"].setText(item["title"])
-        h["s"].setText(item["sub"])
-        self.set_avatar(h, item.get("u"), item["title"], item.get("cid"))
-    def _make_list(self):
-        row = self._row(64)
-        size = self.dp(46)
-        box, letter, img = self.avatar(size)
-        if img is not None:
-            img.setVisibility(4)
-        row.addView(box, self.lp(size, size))
-        t, s = self._two_lines(row)
-        return {"view": row, "t": t, "s": s, "box": box, "letter": letter, "img": None, "size": size}
-    def _bind_list(self, h, item):
-        h["t"].setText(item["title"])
-        h["s"].setText(item["sub"])
-        self.set_avatar(h, item["title"], item["title"], 0, color=0xFF8E85EE)
-    def _make_track(self):
-        from android.widget import FrameLayout
-        row = self._row(62)
-        size = self.dp(46)
-        box = FrameLayout(self.act)
-        box.setBackground(self.rounded(self.c["field"], self.dp(8)))
-        note = self.icon("msg_filled_data_music", with_alpha(self.c["gray"], 0.6))
-        box.addView(note, self.flp(-1, -1))
+        line = LinearLayout(self.act)
+        line.setOrientation(0)
+        line.setGravity(16)
+        t = self.text("", title_sp, self.c["text"], bold=True)
+        line.addView(t, self.lp(-2, -2))
+        c = b = None
+        if chip:
+            c = self.text("", 13, self.c["gray"])
+            c.setBackground(self.rounded(self.c["chip"], self.dp(8)))
+            c.setPadding(self.dp(8), self.dp(2), self.dp(8), self.dp(2))
+            line.addView(c, self.lp(-2, -2, margins=(self.dp(8), 0, 0, 0)))
+        if badge:
+            b = self.badge(18)
+            line.addView(b, self.lp(self.dp(18), self.dp(18), margins=(self.dp(6), 0, 0, 0)))
+        col.addView(line, self.lp(-1, -2))
+        sub = self.text("", 15, self.c["gray"], lines=2)
+        col.addView(sub, self.lp(-1, -2, margins=(0, self.dp(3), 0, 0)))
+        card.addView(col, self.lp(0, -2, margins=(self.dp(14), 0, self.dp(4), 0), weight=1.0))
+        return t, sub, c, b
+    def _side(self, card, icon, color):
+        iv = self.icon(icon, color)
+        iv.setFocusable(False)
+        card.addView(iv, self.lp(self.dp(44), self.dp(44)))
+        return iv
+    def _bind_side(self, iv, item, icon_key="side"):
+        lst = item.get("side")
+        if lst is None:
+            iv.setVisibility(8)
+            return
+        iv.setVisibility(0)
+        iv.setTag(int(item.get("i", 0)))
+        iv.setOnClickListener(lst)
+    def _make_hero(self):
+        from android.widget import LinearLayout, AbsListView
+        col = LinearLayout(self.act)
+        col.setOrientation(1)
+        col.setGravity(1)
+        col.setLayoutParams(AbsListView.LayoutParams(-1, -2))
+        col.setPadding(self.dp(32), self.dp(64), self.dp(32), self.dp(8))
         img = None
         try:
             from org.telegram.ui.Components import BackupImageView
             img = BackupImageView(self.act)
-            img.setRoundRadius(self.dp(8))
+            col.addView(img, self.lp(self.dp(150), self.dp(150)))
+        except Exception:
+            img = None
+        t = self.text("", 24, self.c["text"], bold=True)
+        t.setGravity(17)
+        col.addView(t, self.lp(-1, -2, margins=(0, self.dp(18), 0, 0)))
+        sub = self.text("", 16, self.c["gray"], lines=3)
+        sub.setGravity(17)
+        col.addView(sub, self.lp(-1, -2, margins=(0, self.dp(8), 0, 0)))
+        return {"view": col, "t": t, "s": sub, "img": img, "doc": None}
+    def _bind_hero(self, h, item):
+        h["t"].setText(item["title"])
+        h["s"].setText(item["sub"])
+        img = h["img"]
+        if img is None or h["doc"] is not None:
+            return
+
+        def put(doc):
+            if h["doc"] is None:
+                h["doc"] = doc
+                try:
+                    self.set_sticker(img, doc)
+                except Exception:
+                    mlog_exc("hero sticker")
+        self.p.hero_sticker(put)
+    def _make_head(self):
+        from android.widget import LinearLayout, AbsListView
+        row = LinearLayout(self.act)
+        row.setOrientation(0)
+        row.setLayoutParams(AbsListView.LayoutParams(-1, -2))
+        row.setPadding(self.dp(24), self.dp(18), self.dp(24), self.dp(10))
+        t = self.text("", 16, self.c["section"], bold=True)
+        row.addView(t, self.lp(-1, -2))
+        return {"view": row, "t": t}
+    def _bind_head(self, h, item):
+        h["t"].setText(item["title"])
+    def _make_action(self):
+        outer, card = self._card(10)
+        ic = self.icon("msg_add", self.c["accent"])
+        ic.setBackground(self.rounded(with_alpha(self.c["accent"], 0.14), self.dp(20)))
+        card.addView(ic, self.lp(self.dp(40), self.dp(40), margins=(self.dp(8), 0, 0, 0)))
+        t = self.text("", 16, self.c["accent"], bold=True)
+        card.addView(t, self.lp(0, -2, margins=(self.dp(22), 0, 0, 0), weight=1.0))
+        return {"view": outer, "card": card, "t": t, "ic": ic}
+    def _bind_action(self, h, item):
+        self._shape(h, item.get("pos", "single"))
+        h["t"].setText(item["title"])
+    def _make_chan(self):
+        outer, card = self._card(14)
+        size = self.dp(56)
+        box, letter, img = self.avatar(size)
+        card.addView(box, self.lp(size, size))
+        t, sub, _, badge = self._lines(card, 18, badge=True)
+        side = self._side(card, "msg_delete", self.c["danger"])
+        return {"view": outer, "card": card, "t": t, "s": sub, "badge": badge, "side": side,
+                "box": box, "letter": letter, "img": img, "size": size}
+    def _bind_chan(self, h, item):
+        self._shape(h, item.get("pos", "single"))
+        h["t"].setText(item["title"])
+        h["s"].setText(item["sub"])
+        h["badge"].setVisibility(0 if item.get("badge") else 8)
+        self._bind_side(h["side"], item)
+        self.set_avatar(h, item.get("u"), item["title"], item.get("cid"))
+    def _make_list(self):
+        outer, card = self._card(14)
+        card.addView(self.tile(56), self.lp(self.dp(56), self.dp(56)))
+        t, sub, _, _ = self._lines(card, 18)
+        side = self._side(card, "msg_delete", self.c["danger"])
+        return {"view": outer, "card": card, "t": t, "s": sub, "side": side}
+    def _bind_list(self, h, item):
+        self._shape(h, item.get("pos", "single"))
+        h["t"].setText(item["title"])
+        h["s"].setText(item["sub"])
+        self._bind_side(h["side"], item)
+    def _make_track(self):
+        from android.widget import FrameLayout
+        outer, card = self._card(12)
+        size = self.dp(56)
+        box = FrameLayout(self.act)
+        box.setBackground(self.rounded(self.c["chip"], self.dp(14)))
+        box.addView(self.icon("msg_filled_data_music", with_alpha(self.c["gray"], 0.6)), self.flp(-1, -1))
+        img = None
+        try:
+            from org.telegram.ui.Components import BackupImageView
+            img = BackupImageView(self.act)
+            img.setRoundRadius(self.dp(14))
             box.addView(img, self.flp(-1, -1))
         except Exception:
             img = None
-        row.addView(box, self.lp(size, size))
-        t, s = self._two_lines(row, 12)
-        plus = self.icon("msg_add", self.c["gray"])
-        plus.setFocusable(False)
-        row.addView(plus, self.lp(self.dp(44), self.dp(44)))
-        return {"view": row, "t": t, "s": s, "img": img, "plus": plus, "ckey": None}
+        card.addView(box, self.lp(size, size))
+        t, sub, chip, _ = self._lines(card, 17, chip=True)
+        plus = self._side(card, "msg_add", self.c["gray"])
+        return {"view": outer, "card": card, "t": t, "s": sub, "chip": chip, "img": img, "plus": plus, "ckey": None}
     def _bind_track(self, h, item):
+        self._shape(h, item.get("pos", "single"))
         self.p.bind_cover(h, item["track"])
         h["t"].setText(item["title"])
         h["s"].setText(item["sub"])
+        dur = item.get("dur") or ""
+        h["chip"].setText(dur)
+        h["chip"].setVisibility(0 if dur else 8)
         plus = h["plus"]
         if item.get("plus") is not None:
             plus.setVisibility(0)
             plus.setTag(int(item["i"]))
             plus.setOnClickListener(item["plus"])
+            icon = item.get("icon") or "msg_add"
+            if h.get("icon") != icon:
+                h["icon"] = icon
+                fresh = self.icon(icon, self.c["danger"] if icon == "msg_delete" else self.c["gray"])
+                plus.setImageDrawable(fresh.getDrawable())
         else:
             plus.setVisibility(8)
     def _make_sugg(self):
-        row = self._row(64)
-        t, s = self._two_lines(row, 0)
+        outer, card = self._card(14)
+        t, sub, _, _ = self._lines(card, 17)
         ok = self.text(tl("Одобрить"), 14, self.c["btn_text"], bold=True)
         ok.setGravity(17)
         ok.setBackground(self.rounded(self.c["btn"], self.dp(16)))
@@ -1224,10 +1413,11 @@ class Sheet:
         no.setGravity(17)
         no.setPadding(self.dp(10), 0, self.dp(4), 0)
         no.setFocusable(False)
-        row.addView(ok, self.lp(-2, self.dp(32)))
-        row.addView(no, self.lp(-2, self.dp(32)))
-        return {"view": row, "t": t, "s": s, "ok": ok, "no": no}
+        card.addView(ok, self.lp(-2, self.dp(32)))
+        card.addView(no, self.lp(-2, self.dp(32)))
+        return {"view": outer, "card": card, "t": t, "s": sub, "ok": ok, "no": no}
     def _bind_sugg(self, h, item):
+        self._shape(h, item.get("pos", "single"))
         h["t"].setText(item["title"])
         h["s"].setText(item["sub"])
         h["ok"].setTag(int(item["i"]))
@@ -1236,22 +1426,21 @@ class Sheet:
         h["no"].setOnClickListener(item["no"])
     def _make_empty(self):
         from android.widget import LinearLayout
-        from android.widget import AbsListView
-        col = LinearLayout(self.act)
-        col.setOrientation(1)
-        col.setGravity(1)
-        col.setPadding(self.dp(24), self.dp(48), self.dp(24), self.dp(24))
-        col.setLayoutParams(AbsListView.LayoutParams(-1, -2))
+        outer, card = self._card(22)
+        card.setOrientation(1)
+        card.setGravity(1)
         t = self.text("", 16, self.c["text"], bold=True, lines=2)
         t.setGravity(17)
-        s = self.text("", 14, self.c["gray"], lines=4)
-        s.setGravity(17)
-        col.addView(t, self.lp(-1, -2))
-        col.addView(s, self.lp(-1, -2, margins=(0, self.dp(6), 0, 0)))
-        return {"view": col, "t": t, "s": s}
+        sub = self.text("", 14, self.c["gray"], lines=4)
+        sub.setGravity(17)
+        card.addView(t, self.lp(-1, -2))
+        card.addView(sub, self.lp(-1, -2, margins=(0, self.dp(6), 0, 0)))
+        return {"view": outer, "card": card, "t": t, "s": sub}
     def _bind_empty(self, h, item):
+        self._shape(h, item.get("pos", "single"))
         h["t"].setText(item["title"])
         h["s"].setText(item.get("sub", ""))
+        h["s"].setVisibility(0 if item.get("sub") else 8)
     def ask_text(self, title, hint, initial, ok_label, done):
         from android.widget import EditText
         et = EditText(self.act)
@@ -1315,6 +1504,25 @@ class Sheet:
         self.choose(tl("В плейлист"), labels, handlers)
 
 
+CARDS = ("action", "chan", "list", "track", "sugg", "empty")
+
+
+def group_cards(items):
+    run = []
+
+    def flush():
+        for n, it in enumerate(run):
+            it["pos"] = "single" if len(run) == 1 else ("first" if n == 0 else ("last" if n == len(run) - 1 else "mid"))
+        del run[:]
+    for it in items:
+        if it["k"] in CARDS:
+            run.append(it)
+        else:
+            flush()
+    flush()
+    return items
+
+
 def make_adapter(sheet):
     from java import jclass, dynamic_proxy
 
@@ -1360,56 +1568,63 @@ def make_adapter(sheet):
 
 
 class HomePage:
-    tab = "catalog"
     def __init__(self, sheet):
         self.s = sheet
         self.query = ""
         self.adapter = None
+        self.searching = False
     def build(self):
-        from android.widget import LinearLayout
-        s, p = self.s, self.s.p
-        col = LinearLayout(s.act)
-        col.setOrientation(1)
-        bar, _ = s.header("Music Library")
-        col.addView(bar, s.lp(-1, s.dp(56)))
-        tabs = LinearLayout(s.act)
-        tabs.setOrientation(0)
-        tabs.setBackground(s.rounded(s.c["field"], s.dp(12)))
-        tabs.setPadding(s.dp(3), s.dp(3), s.dp(3), s.dp(3))
-        self.tab_views = {}
-        for key, label in (("catalog", tl("Каталог")), ("library", tl("Моя библиотека"))):
-            t = s.text(label, 14, s.c["text"], bold=True)
-            t.setGravity(17)
-            s.click(t, lambda key=key: self.switch(key))
-            tabs.addView(t, s.lp(0, s.dp(34), weight=1.0))
-            self.tab_views[key] = t
-        col.addView(tabs, s.lp(-1, -2, margins=(s.dp(16), 0, s.dp(16), s.dp(10))))
-        et, self.watch = s.search(tl("Поиск"), self.on_query)
-        col.addView(et, s.lp(-1, -2, margins=(s.dp(16), 0, s.dp(16), s.dp(6))))
+        from android.widget import FrameLayout, LinearLayout
+        from android.view import View
+        s = self.s
+        frame = FrameLayout(s.act)
         lv, self.adapter = s.list_view(self)
-        col.addView(lv, s.lp(-1, 0, weight=1.0))
-        self.paint_tabs()
+        lv.setPadding(0, 0, 0, s.dp(32))
+        self.lv = lv
+        frame.addView(lv, s.flp(-1, -1))
+        top = LinearLayout(s.act)
+        top.setOrientation(0)
+        top.setGravity(16)
+        top.setPadding(s.dp(12), s.dp(10), s.dp(12), s.dp(10))
+        top.addView(s.circle("ic_ab_back", s.close), s.lp(s.dp(48), s.dp(48)))
+        et, self.watch = s.search(tl("Поиск"), self.on_query)
+        et.setVisibility(8)
+        self.search_et = et
+        top.addView(et, s.lp(0, s.dp(48), margins=(s.dp(10), 0, s.dp(10), 0), weight=1.0))
+        self.spacer = View(s.act)
+        top.addView(self.spacer, s.lp(0, 1, weight=1.0))
+        top.addView(s.circle("ic_ab_search", self.toggle_search), s.lp(s.dp(48), s.dp(48)))
+        self.top = top
+        frame.addView(top, s.flp(-1, -2, 48))
+        self.side_listener = OnClickListener(self._side)
         self.refresh()
         self.kick()
-        return col
+        return frame
+    def toggle_search(self):
+        self.searching = not self.searching
+        self.search_et.setVisibility(0 if self.searching else 8)
+        self.spacer.setVisibility(8 if self.searching else 0)
+        self.top.setBackgroundColor(jint(self.s.c["page"] if self.searching else 0))
+        self.lv.setPadding(0, self.s.dp(68) if self.searching else 0, 0, self.s.dp(32))
+        if self.searching:
+            self.search_et.requestFocus()
+            try:
+                AndroidUtilities.showKeyboard(self.search_et)
+            except Exception:
+                pass
+        else:
+            try:
+                AndroidUtilities.hideKeyboard(self.search_et)
+            except Exception:
+                pass
+            self.search_et.setText("")
+            self.query = ""
+            self.refresh()
     def kick(self):
         p = self.s.p
-        if HomePage.tab == "catalog":
-            p.catalog_kick()
-        else:
-            for u in p.library.live():
-                p.channel_kick(u, deep=True)
-    def paint_tabs(self):
-        s = self.s
-        for key, t in self.tab_views.items():
-            on = key == HomePage.tab
-            t.setBackground(s.rounded(s.c["bg"] if on else 0, s.dp(10)))
-            t.setTextColor(jint(s.c["text"] if on else s.c["gray"]))
-    def switch(self, key):
-        HomePage.tab = key
-        self.paint_tabs()
-        self.refresh()
-        self.kick()
+        p.catalog_kick()
+        for u in p.library.live():
+            p.channel_kick(u, deep=True)
     def on_query(self, q):
         self.query = norm_text(q)
         self.refresh()
@@ -1422,46 +1637,58 @@ class HomePage:
             return
         p = self.s.p
         items = []
-        if HomePage.tab == "catalog":
-            cat = p.catalog
+        if not self.query:
+            items.append({"k": "hero", "title": "Music Library",
+                          "sub": tl("Музыкальные Telegram-каналы как плейлисты — слушайте и собирайте свою библиотеку")})
+        lib = p.library
+        live = [u for u in lib.live() if self.match(u, p.channels.title(u))]
+        lists = [x for x in lib.lists() if self.match(x["name"])]
+        items.append({"k": "head", "title": tl("Моя библиотека")})
+        for u in live:
+            items.append(self.chan_item(u, src="library"))
+        for x in lists:
+            items.append({"k": "list", "title": x["name"], "sub": tl("%d треков") % len(x["tracks"]), "lid": x["id"],
+                          "side": self.side_listener})
+        if not self.query:
+            items.append({"k": "action", "title": tl("Добавить канал"), "do": "add"})
+            items.append({"k": "action", "title": tl("Новый плейлист"), "do": "new"})
+        elif not live and not lists:
+            items.append({"k": "empty", "title": tl("Ничего не найдено")})
+        cat = p.catalog
+        items.append({"k": "head", "title": tl("Каталог")})
+        entries = [e for e in cat.entries() if self.match(e["u"], p.channels.title(e["u"]), e.get("desc"))]
+        for e in entries:
+            items.append(self.chan_item(e["u"], e.get("desc"), src="catalog"))
+        if not entries:
+            if cat.loading:
+                items.append({"k": "empty", "title": tl("Загружаю каталог…")})
+            elif self.query:
+                items.append({"k": "empty", "title": tl("Ничего не найдено")})
+            else:
+                items.append({"k": "empty", "title": tl("Каталог пуст"), "sub": cat.error or tl("Предложите первый канал")})
+        if not self.query:
             items.append({"k": "action", "title": tl("Предложить канал"), "do": "suggest"})
             if cat.owner:
                 items.append({"k": "action", "title": tl("Предложения (%d)") % len(cat.suggestions), "do": "suggestions"})
-            entries = [e for e in cat.entries() if self.match(e["u"], p.channels.title(e["u"]), e.get("desc"))]
-            for e in entries:
-                items.append(self.chan_item(e["u"], e.get("desc")))
-            if not entries:
-                if cat.loading:
-                    items.append({"k": "empty", "title": tl("Загружаю каталог…")})
-                elif self.query:
-                    items.append({"k": "empty", "title": tl("Ничего не найдено")})
-                else:
-                    items.append({"k": "empty", "title": tl("Каталог пуст"), "sub": cat.error or tl("Предложите первый канал")})
-        else:
-            lib = p.library
-            items.append({"k": "action", "title": tl("Добавить канал"), "do": "add"})
-            items.append({"k": "action", "title": tl("Новый плейлист"), "do": "new"})
-            live = [u for u in lib.live() if self.match(u, p.channels.title(u))]
-            lists = [x for x in lib.lists() if self.match(x["name"])]
-            if live:
-                items.append({"k": "head", "title": tl("Каналы")})
-                items += [self.chan_item(u) for u in live]
-            if lists:
-                items.append({"k": "head", "title": tl("Мои плейлисты")})
-                for x in lists:
-                    items.append({"k": "list", "title": x["name"], "sub": tl("%d треков") % len(x["tracks"]), "lid": x["id"]})
-            if not live and not lists:
-                items.append({"k": "empty", "title": tl("Ничего не найдено") if self.query else tl("Здесь пока пусто"),
-                              "sub": "" if self.query else tl("Добавьте канал или создайте плейлист")})
+        group_cards(items)
+        for n, it in enumerate(items):
+            it["i"] = n
         self.adapter.set_items(items)
-    def chan_item(self, u, desc=None):
+    def chan_item(self, u, desc=None, src="catalog"):
         p = self.s.p
         rec = p.channels.get(u) or {}
         n = p.channels.count(u)
         sub = (tl("%d треков") % n) if n >= 0 else tl("треки загружаются…")
         if desc:
             sub = sub + " · " + desc
-        return {"k": "chan", "u": u, "title": rec.get("title") or "@" + u, "sub": sub, "cid": rec.get("id", 0)}
+        return {"k": "chan", "u": u, "title": rec.get("title") or "@" + u, "sub": sub, "cid": rec.get("id", 0), "src": src,
+                "badge": src == "catalog" or p.catalog.has(u), "side": self.side_listener if src == "library" else None}
+    def _side(self, v):
+        try:
+            item = self.adapter.items[int(v.getTag())]
+        except Exception:
+            return
+        self.on_long(item)
     def on_item(self, item):
         s, p = self.s, self.s.p
         if item["k"] == "chan":
@@ -1484,10 +1711,10 @@ class HomePage:
         self.s.push(ListPage(self.s, lid))
     def on_long(self, item):
         s, p = self.s, self.s.p
-        if item["k"] == "chan" and HomePage.tab == "catalog" and p.catalog.owner:
+        if item["k"] == "chan" and item.get("src") == "catalog" and p.catalog.owner:
             s.confirm(tl("Убрать из каталога") + " — @" + item["u"] + "?", tl("Удалить"), lambda: p.catalog_remove(item["u"]))
             return True
-        if item["k"] == "chan" and HomePage.tab == "library":
+        if item["k"] == "chan" and item.get("src") == "library":
             s.confirm(tl("Убрать из библиотеки") + "?", tl("Удалить"), lambda: (p.library.remove_live(item["u"]), p.save_soon(), self.refresh()))
             return True
         if item["k"] == "list":
@@ -1501,45 +1728,80 @@ class TrackPage:
         self.s = sheet
         self.query = ""
         self.adapter = None
-        self.status = None
+        self.title_view = None
+        self.sub_view = None
         self.shown = []
         self.norms = {}
+        self.searching = False
     def tracks(self):
         return []
     def title(self):
         return ""
-    def actions(self):
-        return ()
+    def lead(self):
+        return None
+    def badge(self):
+        return False
+    def menu(self):
+        return []
     def extra_buttons(self, row):
         pass
     def with_plus(self):
         return True
+    def side_icon(self):
+        return "msg_add"
     def build(self):
         from android.widget import LinearLayout
         s = self.s
         col = LinearLayout(s.act)
         col.setOrientation(1)
-        bar, self.title_view = s.header(self.title(), self.actions())
-        col.addView(bar, s.lp(-1, s.dp(56)))
+        actions = [("ic_ab_search", self.toggle_search)]
+        if self.menu():
+            actions.append(("ic_ab_other", self.open_menu))
+        bar, self.title_view, self.sub_view = s.page_bar(self, self.title(), " ", lead=self.lead(), actions=actions, badge=self.badge())
+        col.addView(bar, s.lp(-1, -2))
+        et, self.watch = s.search(tl("Поиск"), self.on_query)
+        et.setVisibility(8)
+        self.search_et = et
+        col.addView(et, s.lp(-1, s.dp(48), margins=(s.dp(12), 0, s.dp(12), s.dp(8))))
         row = LinearLayout(s.act)
         row.setOrientation(0)
         self.extra_buttons(row)
         if int(row.getChildCount()) > 0:
-            col.addView(row, s.lp(-1, -2, margins=(s.dp(16), 0, s.dp(16), s.dp(10))))
-        self.status = s.text("", 13, s.c["gray"])
-        col.addView(self.status, s.lp(-1, -2, margins=(s.dp(18), 0, s.dp(18), s.dp(6))))
-        et, self.watch = s.search(tl("Поиск"), self.on_query)
-        col.addView(et, s.lp(-1, -2, margins=(s.dp(16), 0, s.dp(16), s.dp(6))))
+            col.addView(row, s.lp(-1, -2, margins=(s.dp(12), 0, s.dp(12), s.dp(4))))
         lv, self.adapter = s.list_view(self)
+        lv.setPadding(0, 0, 0, s.dp(32))
         col.addView(lv, s.lp(-1, 0, weight=1.0))
         self.plus_listener = OnClickListener(self._plus) if self.with_plus() else None
         self.refresh()
         return col
+    def toggle_search(self):
+        self.searching = not self.searching
+        self.search_et.setVisibility(0 if self.searching else 8)
+        if self.searching:
+            self.search_et.requestFocus()
+            try:
+                AndroidUtilities.showKeyboard(self.search_et)
+            except Exception:
+                pass
+        else:
+            try:
+                AndroidUtilities.hideKeyboard(self.search_et)
+            except Exception:
+                pass
+            self.search_et.setText("")
+            self.query = ""
+            self.refresh()
+    def open_menu(self):
+        items = self.menu()
+        if items:
+            self.s.choose(self.title(), [x[0] for x in items], [x[1] for x in items])
     def on_query(self, q):
         self.query = norm_text(q)
         self.refresh()
     def status_text(self, total):
         return tl("%d треков") % total
+    def section_title(self):
+        return tl("Все треки")
     def refresh(self):
         if self.adapter is None:
             return
@@ -1547,14 +1809,17 @@ class TrackPage:
         q = self.query
         shown = all_tracks if not q else [t for t in all_tracks if q in self._norm(t)]
         self.shown = shown
-        items = []
+        items = [{"k": "head", "title": self.section_title()}]
+        icon = self.side_icon()
         for i, t in enumerate(shown):
-            sub = (t["a"] or "—") + (" · " + clock(t["d"]) if t.get("d") else "")
-            items.append({"k": "track", "i": i, "n": i + 1, "title": t["t"], "sub": sub, "plus": self.plus_listener, "track": t})
-        if not items:
+            items.append({"k": "track", "i": i, "n": i + 1, "title": t["t"], "sub": t["a"] or "—",
+                          "dur": clock(t["d"]) if t.get("d") else "", "plus": self.plus_listener, "icon": icon, "track": t})
+        if len(items) == 1:
             items.append({"k": "empty", "title": tl("Ничего не найдено") if q else self.empty_text()})
-        self.status.setText(self.status_text(len(all_tracks)))
+        group_cards(items)
         try:
+            self.sub_view.setText(self.status_text(len(all_tracks)))
+            self.sub_view.setVisibility(0)
             self.title_view.setText(self.title())
         except Exception:
             pass
@@ -1591,23 +1856,44 @@ class ChannelPage(TrackPage):
         self.u = u
     def title(self):
         return self.s.p.channels.title(self.u)
+    def lead(self):
+        s = self.s
+        size = s.dp(52)
+        box, letter, img = s.avatar(size)
+        rec = s.p.channels.get(self.u) or {}
+        s.set_avatar({"box": box, "letter": letter, "img": img, "size": size}, self.u, self.title(), rec.get("id", 0))
+        return box
+    def badge(self):
+        return self.s.p.catalog.has(self.u)
+    def menu(self):
+        p = self.s.p
+        out = [(tl("Открыть канал в Telegram"), self.open_channel)]
+        if p.catalog.owner and p.catalog.has(self.u):
+            out.append((tl("Убрать из каталога"), lambda: self.s.confirm(tl("Убрать из каталога") + " — @" + self.u + "?", tl("Удалить"),
+                                                                       lambda: p.catalog_remove(self.u))))
+        return out
+    def open_channel(self):
+        rec = self.s.p.channels.get(self.u) or {}
+        self.s.close()
+        ui(lambda: self.s.p.open_channel(rec.get("u") or self.u), 250)
     def tracks(self):
         u = self.u
         return [{"u": u, "c": (self.s.p.channels.get(u) or {}).get("id", 0), "m": r[0], "a": r[1], "t": r[2], "d": r[3]}
                 for r in self.s.p.channels.tracks(u)]
     def extra_buttons(self, row):
         s = self.s
-        self.lib_btn = s.text("", 15, s.c["accent"], bold=True)
+        self.lib_btn = s.text("", 16, s.c["text"], bold=True)
         self.lib_btn.setGravity(17)
-        self.lib_btn.setPadding(s.dp(12), 0, s.dp(12), 0)
-        self.lib_btn.setBackground(s.rounded(0, s.dp(20), (s.dp(1), s.c["accent"])))
         s.click(self.lib_btn, self.toggle_library)
-        row.addView(self.lib_btn, s.lp(-2, s.dp(40)))
+        row.addView(self.lib_btn, s.lp(-1, s.dp(48)))
         self.paint_lib()
         s.p.channel_kick(self.u, deep=True)
     def paint_lib(self):
-        on = self.s.p.library.has_live(self.u)
+        s = self.s
+        on = s.p.library.has_live(self.u)
         self.lib_btn.setText(("✓ " + tl("В библиотеке")) if on else tl("В библиотеку"))
+        self.lib_btn.setTextColor(jint(s.c["text"] if on else s.c["btn_text"]))
+        self.lib_btn.setBackground(s.rounded(s.c["bg"] if on else s.c["btn"], s.dp(24)))
     def toggle_library(self):
         p = self.s.p
         if p.library.has_live(self.u):
@@ -1621,7 +1907,7 @@ class ChannelPage(TrackPage):
         rec = self.s.p.channels.get(self.u) or {}
         if self.s.p.indexing(self.u):
             return tl("Загружаю треки… %d") % total
-        return (tl("%d треков") % total) + "  ·  @" + (rec.get("u") or self.u)
+        return (tl("%d треков") % total) + " · @" + (rec.get("u") or self.u)
     def empty_text(self):
         return tl("Загружаю треки…") if self.s.p.indexing(self.u) else tl("Нет треков")
 
@@ -1634,12 +1920,20 @@ class ListPage(TrackPage):
         return self.s.p.library.get_list(self.lid) or {"name": "", "tracks": []}
     def title(self):
         return self.data()["name"]
+    def lead(self):
+        return self.s.tile(52)
     def tracks(self):
         return [dict(t) for t in self.data()["tracks"]]
-    def with_plus(self):
-        return False
-    def actions(self):
-        return (("msg_edit", self.rename), ("msg_delete", self.delete))
+    def side_icon(self):
+        return "msg_delete"
+    def _plus(self, v):
+        try:
+            item = {"k": "track", "i": int(v.getTag())}
+        except Exception:
+            return
+        self.on_long(item)
+    def menu(self):
+        return [(tl("Переименовать"), self.rename), (tl("Удалить плейлист"), self.delete)]
     def rename(self):
         s = self.s
         s.ask_text(tl("Переименовать"), tl("Название плейлиста"), self.title(), tl("Готово"),
@@ -1692,6 +1986,7 @@ class SuggestionsPage:
                               "sub": tl("Предложения приходят в группу комментариев канала каталога. Включите их: канал → Изменить → Обсуждение → привязать группу.")})
             else:
                 items.append({"k": "empty", "title": tl("Нет новых предложений"), "sub": cat.last_fetch})
+        group_cards(items)
         self.adapter.set_items(items)
     def _act(self, v, approve):
         try:
@@ -2595,6 +2890,54 @@ class MusicLibraryPlugin(BasePlugin):
             Divider(text=tl("Каталог — общий список каналов, его видят все. Любой может предложить канал, а появится он после одобрения владельца каталога.")),
             Text(text=tl("Диагностика"), icon="msg_info", on_click=lambda v: ui(self.diagnostics)),
         ]
+
+    def hero_sticker(self, done):
+        doc = getattr(self, "_hero_doc", None)
+        if doc is not None:
+            done(doc)
+            return
+        if getattr(self, "_hero_failed", 0) > time.time():
+            return
+        waiters = self.__dict__.setdefault("_hero_wait", [])
+        waiters.append(done)
+        if len(waiters) > 1:
+            return
+
+        def bg():
+            d = None
+            try:
+                req = TLRPC.TL_messages_getStickerSet()
+                inp = TLRPC.TL_inputStickerSetShortName()
+                inp.short_name = HERO_STICKERS
+                req.stickerset = inp
+                req.hash = 0
+                res = self.tg.call_retry(req, self.account())
+                docs = to_list(getattr(res, "documents", None))
+                d = docs[0] if docs else None
+            except Exception as e:
+                mlog("стикер шапки: %s" % str(getattr(e, "text", e))[:120])
+            cbs = list(waiters)
+            del waiters[:]
+            if d is None:
+                self._hero_failed = time.time() + 300
+                return
+            self._hero_doc = d
+            for cb in cbs:
+                ui(lambda cb=cb: cb(d))
+        self.net.submit("hero", bg)
+
+    def open_channel(self, username):
+        frag = get_last_fragment()
+        try:
+            frag.getMessagesController().openByUserName(username, frag, 1)
+            return
+        except Exception:
+            pass
+        try:
+            from org.telegram.messenger.browser import Browser
+            Browser.openUrl(frag.getParentActivity(), "https://t.me/" + username)
+        except Exception:
+            mlog_exc("open channel")
 
     def open_catalog_channel(self):
         frag = get_last_fragment()
