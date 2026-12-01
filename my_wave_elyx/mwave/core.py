@@ -263,9 +263,9 @@ EN = {
     "Без Last.fm": "No Last.fm",
     "Настройка пропущена — всё есть в настройках плагина": "Setup skipped. Everything is in the plugin settings",
     "Готово": "Done",
-    "Шаг 3 из 3. Волна запускается через ⋮ на экране чатов, боковое меню или меню ⋮ плеера.\n\n"
+    "Шаг 3 из 3. Волна запускается вкладкой «Волна» внизу или через меню ⋮ плеера.\n\n"
     "Дослушали трек — волна запомнит, что он нравится. Пропустили в начале — будет реже такое ставить.":
-        "Step 3 of 3. Start the wave via ⋮ on the chats screen, the side menu or the player's ⋮ menu.\n\n"
+        "Step 3 of 3. Start the wave from the «Wave» tab at the bottom or the player's ⋮ menu.\n\n"
         "Listen to a track to the end and the wave remembers that you like it. "
         "Skip it early and it will play tracks like it less often.",
     "\n\nОсталось ввести API key и Shared secret в настройках и нажать «Войти в аккаунт Last.fm».":

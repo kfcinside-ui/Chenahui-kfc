@@ -249,7 +249,7 @@ class MyWavePlugin(BasePlugin):
             return
         b = AlertDialogBuilder(act)
         b.set_title(tl("Готово"))
-        msg = tl("Шаг 3 из 3. Волна запускается через ⋮ на экране чатов, боковое меню или меню ⋮ плеера.\n\n"
+        msg = tl("Шаг 3 из 3. Волна запускается вкладкой «Волна» внизу или через меню ⋮ плеера.\n\n"
                "Дослушали трек — волна запомнит, что он нравится. Пропустили в начале — будет реже такое ставить.")
         if lfm:
             msg += tl("\n\nОсталось ввести API key и Shared secret в настройках и нажать «Войти в аккаунт Last.fm».")
@@ -609,6 +609,30 @@ class MyWavePlugin(BasePlugin):
             ui(self._tab_attach_current, 100)
         else:
             ui(self._tab_detach_all)
+        self._sync_drawer(not on)
+    def _sync_drawer(self, want):
+        have = bool(getattr(self, "_drawer_on", False))
+        if want == have:
+            return
+        if want:
+            try:
+                self.add_menu_item(MenuItemData(
+                    menu_type=MenuItemType.DRAWER_MENU,
+                    text=tl("Моя волна"),
+                    on_click=lambda ctx: ui(self.ui_wave_panel),
+                    icon="msg_filled_data_music",
+                    item_id="my_wave_drawer",
+                    priority=50,
+                ))
+                self._drawer_on = True
+            except Exception:
+                wlog_exc("drawer menu")
+        else:
+            try:
+                self.remove_menu_item("my_wave_drawer")
+            except Exception:
+                wlog_exc("drawer menu remove")
+            self._drawer_on = False
     def _install_m3_hook(self):
         if java_class(M3_CLASS) is None or java_class(ITEM_OPTIONS) is None:
             return tl("класс не найден — кнопки через боковое меню и плашку")
@@ -704,17 +728,8 @@ class MyWavePlugin(BasePlugin):
             self._btns = None
             self._bar_safe(btns.close)
     def _install_menus(self):
-        try:
-            self.add_menu_item(MenuItemData(
-                menu_type=MenuItemType.DRAWER_MENU,
-                text=tl("Моя волна"),
-                on_click=lambda ctx: ui(self.ui_wave_panel),
-                icon="msg_filled_data_music",
-                item_id="my_wave_drawer",
-                priority=50,
-            ))
-        except Exception:
-            wlog_exc("drawer menu")
+        self._drawer_on = False
+        self._sync_drawer(not self.get_setting("main_tab", True))
         try:
             self.add_menu_item(MenuItemData(
                 menu_type=MenuItemType.CHAT_ACTION_MENU,
