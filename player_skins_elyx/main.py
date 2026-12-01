@@ -290,13 +290,19 @@ class PlayerSkinsPlugin(BasePlugin):
         _dbg_set_debug(value)
 
     def md3_player_on(self):
-        """True when exteraGram's MD3 player (Appearance → Material Design 3 → player) is on; False when off or unknown."""
+        """True when exteraGram's MD3 player (Appearance → Material Design 3 → player) is on; False when off or unknown.
+        exteraGram keeps it in its «exteraconfig» preferences under «newPlayerStyle»."""
         try:
-            cls = find_class("com.exteragram.messenger.ExteraConfig")
-            if cls is not None:
-                return bool(cls.getNewPlayerStyle())
+            from com.exteragram.messenger import ExteraConfig
+            return bool(ExteraConfig.getNewPlayerStyle())
         except Exception:
-            _dexc("PlayerSkinsPlugin.md3_player_on")
+            _dexc("PlayerSkinsPlugin.md3_player_on config")
+        try:
+            prefs = ApplicationLoader.applicationContext.getSharedPreferences("exteraconfig", 0)
+            if prefs.contains("newPlayerStyle"):
+                return bool(prefs.getBoolean("newPlayerStyle", False))
+        except Exception:
+            _dexc("PlayerSkinsPlugin.md3_player_on prefs")
         return False
 
     @_t("PlayerSkinsPlugin.open_md3")
