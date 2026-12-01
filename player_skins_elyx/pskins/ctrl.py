@@ -612,17 +612,7 @@ class Ctrl:
     @_t("Ctrl.stats")
     def stats(self):
         mo = playing()
-        st = self.p.stats.get(msg_key(mo)) if mo is not None else None
-        if st is not None:
-            return st
-        try:
-            if mo is not None:
-                seed = as_int(find_class(COVER_COLORS).getCachedSeed(mo), 0)
-                if seed:
-                    return {"avg": scale(seed, 0.55), "dom": seed, "neutral": False}
-        except Exception:
-            log_exc("seed")
-        return None
+        return self.p.stats.get(msg_key(mo)) if mo is not None else None
 
     @_t("Ctrl.refresh_colors")
     def refresh_colors(self, animated):

@@ -173,9 +173,9 @@ class Fonts:
             self.loading.discard(skin)
 
 
-def fake_wave(seed_text, bins=WAVE_BINS):
+def fake_wave(title, bins=WAVE_BINS):
     """Plausible-looking waveform, always the same for the same track."""
-    digest = hashlib.sha256(seed_text.encode("utf-8", "replace")).digest()
+    digest = hashlib.sha256(title.encode("utf-8", "replace")).digest()
     vals = []
     for i in range(bins):
         x = i / float(bins)
