@@ -749,7 +749,6 @@ class PlayerSkinsPlugin(BasePlugin):
         ]
         if not pls:
             rows.append(Text(text=T("pl_empty")))
-            return rows
         for pl in pls:
             did = int(pl.get("did", 0))
             title = str(pl.get("title") or did)
@@ -761,6 +760,28 @@ class PlayerSkinsPlugin(BasePlugin):
                 icon="msg_channel",
                 on_click=lambda v, did=did, title=title: self._remove_playlist(did, title),
             ))
+        rows += self._catalog_rows()
+        return rows
+
+    def _catalog_rows(self):
+        """Channels of the Music Library catalog, listed for reference under the plugin's own playlists."""
+        ml = self.music_library()
+        if ml is None or not hasattr(ml, "api_catalog"):
+            return []
+        try:
+            cat = ml.api_catalog()
+        except Exception:
+            log_exc("music library catalog")
+            return []
+        if not cat:
+            return []
+        rows = [Header(text=T("pl_catalog") % len(cat))]
+        for c in cat:
+            n = int(c.get("count", -1))
+            sub = (T("pl_tracks") % n) if n >= 0 else T("pl_catalog_loading")
+            if c.get("u"):
+                sub += " · @" + str(c["u"])
+            rows.append(Text(text=str(c.get("title") or c.get("u") or ""), subtext=sub, icon="msg_channel"))
         return rows
 
     def _settings_activity(self):

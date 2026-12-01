@@ -22,7 +22,7 @@ from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaCon
 
 
 
-VERSION = "0.8.14"
+VERSION = "0.8.15"
 
 PKG = "com.exteragram.messenger.player"
 SHEET = PKG + ".MusicPlayerSheet"
@@ -156,6 +156,8 @@ STR = {
     "pl_tap_remove": ("Нажмите, чтобы убрать из списка", "Tap to remove from list"),
     "pl_removed": ("Плейлист «%s» убран", "Removed playlist %s"),
     "pl_empty": ("Плейлисты не выбраны", "No playlists selected"),
+    "pl_catalog": ("Каталог Music Library (%d)", "Music Library catalog (%d)"),
+    "pl_catalog_loading": ("треки загружаются…", "tracks are loading…"),
     "pl_ya_title": ("Добавить в плейлист", "Add to playlist"),
     "pl_ya_fav": ("Мне нравится", "My Favorites"),
     "pl_ya_new": ("Создать плейлист", "Create new playlist"),
