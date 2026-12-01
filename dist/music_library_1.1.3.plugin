@@ -2,7 +2,7 @@ __id__ = "music_library"
 __name__ = "Music Library"
 __description__ = "Музыкальные Telegram-каналы как плейлисты.\n\n• Общий каталог каналов: его видят все пользователи плагина, новые каналы появляются после одобрения владельца каталога\n• Плейлист канала сам пополняется, когда в канале выходят новые треки\n• «Моя библиотека»: добавляйте каналы целиком или собирайте свои плейлисты из треков разных каналов\n• Кнопка «+» у трека сохраняет его в плейлист; с плагином «Скины плеера» открывается его панель «Сохранить в», повторный тап убирает трек\n• Нажатие на трек включает его и следующие во встроенном плеере\n• Каналы из библиотеки можно скрыть из списка чатов (в настройках)\n• Плейлисты доступны в «Моей волне» и «Скинах плеера»\n• Открывается из бокового меню\n\n———\n\nMusic Telegram channels as playlists.\n\n• A shared catalog of channels that every user of the plugin sees; new channels appear after the catalog owner approves them\n• A channel's playlist grows by itself when the channel posts new tracks\n• «My library»: add whole channels or build your own playlists from tracks of different channels\n• The «+» button on a track saves it to a playlist; with the Player Skins plugin it opens its «Save to» sheet, where a second tap removes the track\n• A tap on a track plays it and the ones after it in the built-in player\n• Library channels can be hidden from the chat list (in the settings)\n• Playlists are available in My Wave and Player Skins\n• Opens from the side menu"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.1.2"
+__version__ = "1.1.3"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=12.10.6"
 __sdk_version__ = ">=1.4.6.1"
@@ -52,6 +52,11 @@ PLAY_WINDOW = 100
 DEEP_PAGES = 60
 
 EN = {
+    "текст скопирован, открыта группа %s": "text copied, group %s opened",
+    "Текст предложения скопирован — вставьте его в чат и отправьте": "The suggestion is copied: paste it into the chat and send it",
+    "Предложение скрыто": "Suggestion hidden",
+    "Текст скопирован — опубликуйте его в канале каталога": "The text is copied: post it in the catalog channel",
+    "Удалите этот пост — канал пропадёт из каталога": "Delete this post and the channel leaves the catalog",
     "Музыкальные Telegram-каналы как плейлисты — слушайте и собирайте свою библиотеку": "Music Telegram channels as playlists: listen and build your own library",
     "Все треки": "All tracks",
     "Открыть канал в Telegram": "Open the channel in Telegram",
@@ -567,25 +572,6 @@ class TgApi:
         res = self.call_retry(req, account)
         self.put_entities(account, res)
         return to_list(res.messages)
-    def send_text(self, account, chat, text):
-        req = TLRPC.TL_messages_sendMessage()
-        req.peer = self.peer(chat)
-        req.message = text
-        req.random_id = random.getrandbits(62)
-        req.no_webpage = True
-        return self.call(req, account)
-    def delete(self, account, chat, mids):
-        req = TLRPC.TL_channels_deleteMessages()
-        req.channel = self.channel(chat)
-        for mid in mids:
-            req.id.add(Integer(int(mid)))
-        return self.call(req, account)
-    def join(self, account, chat):
-        req = TLRPC.TL_channels_joinChannel()
-        req.channel = self.channel(chat)
-        res = self.call(req, account)
-        self.put_entities(account, res)
-        return res
     def linked_group(self, account, chat):
         req = TLRPC.TL_channels_getFullChannel()
         req.channel = self.channel(chat)
@@ -749,6 +735,15 @@ class Catalog:
         with self.jf.lock:
             self.jf.data["entries"] = entries
             self.jf.data["ts"] = int(time.time())
+            self.jf.touch()
+    def handled(self):
+        return set(int(x) for x in self.jf.data.get("handled", []))
+    def mark_handled(self, mid):
+        with self.jf.lock:
+            lst = self.jf.data.setdefault("handled", [])
+            if int(mid) not in lst:
+                lst.append(int(mid))
+                del lst[:-500]
             self.jf.touch()
 
 
@@ -2638,8 +2633,9 @@ class MusicLibraryPlugin(BasePlugin):
             self._find_group(acc)
             if cat.owner and cat.group is not None:
                 msgs = self.tg.history(acc, cat.group, limit=100)
-                cat.suggestions = parse_suggestions([(int(m.id), str(getattr(m, "message", "") or "")) for m in msgs],
-                                                    [e["u"] for e in cat.entries()])
+                done = cat.handled()
+                cat.suggestions = [x for x in parse_suggestions([(int(m.id), str(getattr(m, "message", "") or "")) for m in msgs],
+                                                                [e["u"] for e in cat.entries()]) if int(x["mid"]) not in done]
                 cat.last_fetch = time.strftime("%d.%m %H:%M") + " · " + tl("прочитано %d, найдено %d") % (len(msgs), len(cat.suggestions))
                 mlog("предложения: прочитано %d сообщений, найдено %d" % (len(msgs), len(cat.suggestions)))
                 self._save_diag()
@@ -2786,93 +2782,71 @@ class MusicLibraryPlugin(BasePlugin):
                 self._note(name, tl("нет группы комментариев"))
                 toast_err(tl("У канала каталога нет группы для предложений (включите комментарии)"))
                 return
-            self._send_suggestion(group, name, chat)
+            text = "%s @%s\n%s" % (SUGGEST_TAG, name, str(chat.title or ""))
+            self._note(name, tl("текст скопирован, открыта группа %s") % (self.catalog.group_state or ""))
+            ui(lambda: self.copy_and_open(text, group, None, None, tl("Текст предложения скопирован — вставьте его в чат и отправьте")))
         toast_info(tl("Проверяю канал…"))
         self.net.submit("suggest:" + u.lower(), bg)
 
-    def _send_suggestion(self, group, name, chat, joined=False):
-        acc = self.account()
-        text = "%s @%s\n%s" % (SUGGEST_TAG, name, str(chat.title or ""))
-        try:
-            self.tg.send_text(acc, group, text)
-            self._note(name, tl("отправлено в %s") % self.catalog.group_state)
-            toast_ok(tl("Предложение отправлено, канал появится после одобрения"))
-        except TgError as e:
-            self._note(name, tl("ошибка отправки: %s") % e.text)
-            need_join = any(x in e.text for x in ("CHAT_WRITE_FORBIDDEN", "USER_NOT_PARTICIPANT", "CHAT_GUEST_SEND_FORBIDDEN", "CHANNEL_PRIVATE"))
-            if need_join and not joined:
-                ui(lambda: self._ask_join(group, name, chat))
-            else:
-                toast_err(tl("Не удалось отправить: %s") % e.text)
-
-    def _ask_join(self, group, name, chat):
-        def go():
-            def bg():
-                try:
-                    self.tg.join(self.account(), group)
-                    self._note(name, tl("вступил в группу"))
-                except TgError as e:
-                    if "ALREADY" not in e.text:
-                        self._note(name, tl("ошибка вступления: %s") % e.text)
-                        toast_err(tl("Не удалось отправить: %s") % e.text)
-                        return
-                self._send_suggestion(group, name, chat, joined=True)
-            self.net.submit("join", bg)
-        sheet = self.sheet
-        if sheet is not None:
-            sheet.confirm(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"), tl("Вступить"), go)
-            return
-        frag = get_last_fragment()
-        act = frag.getParentActivity() if frag is not None else None
-        if act is None:
-            toast_err(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"))
-            return
-        b = AlertDialogBuilder(act)
-        b.set_title(tl("Чтобы предлагать каналы, нужно вступить в группу каталога"))
-
-        def ok(bld, w):
-            bld.dismiss()
-            go()
-        b.set_positive_button(tl("Вступить"), ok)
-        b.set_negative_button(tl("Отмена"), lambda bld, w: bld.dismiss())
-        b.show()
-
-    def moderate(self, sugg, approve):
-        def bg():
-            cat = self.catalog
-            acc = self.account()
+    def copy_and_open(self, text, chat, username, post, hint):
+        if text:
             try:
-                if approve:
-                    self.tg.send_text(acc, cat.chat, "%s @%s" % (CATALOG_TAG, sugg["u"]))
-                if cat.group is not None:
-                    try:
-                        self.tg.delete(acc, cat.group, [sugg["mid"]])
-                    except TgError as e:
-                        mlog("удаление предложения: " + e.text)
-                cat.suggestions = [x for x in cat.suggestions if x["mid"] != sugg["mid"]]
-                toast_ok((tl("Одобрено: %s") % sugg["u"]) if approve else tl("Отклонено"))
-                self.changed()
-                if approve:
-                    time.sleep(1.0)
-                    self._catalog_sync()
-            except TgError as e:
-                toast_err(tl("Не удалось отправить: %s") % e.text)
-        self.net.submit("mod:%d" % sugg["mid"], bg)
+                AndroidUtilities.addToClipboard(text)
+            except Exception:
+                mlog_exc("clipboard")
+        if self.sheet is not None:
+            self.sheet.close()
+        self.open_chat(chat, username, post)
+        ui(lambda: toast_info(hint), 600)
 
-    def catalog_remove(self, u):
-        def bg():
-            cat = self.catalog
-            e = next((x for x in cat.entries() if x["u"].lower() == u.lower()), None)
-            if e is None or cat.chat is None:
+    def open_chat(self, chat, username=None, post=None):
+        def go():
+            frag = get_last_fragment()
+            if frag is None:
+                return
+            name = username
+            if not name and chat is not None:
+                name = chat_username(chat) or None
+            if name:
+                try:
+                    from org.telegram.messenger.browser import Browser
+                    Browser.openUrl(frag.getParentActivity(), "https://t.me/%s%s" % (name, ("/%d" % int(post)) if post else ""))
+                    return
+                except Exception:
+                    mlog_exc("open link")
+            if chat is None:
                 return
             try:
-                self.tg.delete(self.account(), cat.chat, [e["mid"]])
-                cat.set_entries([x for x in cat.entries() if x["u"].lower() != u.lower()])
-                toast_ok(tl("Убрано из каталога"))
-                self.changed()
-            except TgError as e2:
-                toast_err(tl("Не удалось отправить: %s") % e2.text)
-        self.net.submit("rm:" + u.lower(), bg)
+                from org.telegram.ui import ChatActivity
+                from android.os import Bundle
+                MessagesController.getInstance(self.account()).putChat(chat, True)
+                args = Bundle()
+                args.putLong("chat_id", int(chat.id))
+                if post:
+                    args.putInt("message_id", int(post))
+                frag.presentFragment(ChatActivity(args))
+            except Exception:
+                mlog_exc("open chat")
+        ui(go, 250)
+
+    def moderate(self, sugg, approve):
+        cat = self.catalog
+        cat.mark_handled(sugg["mid"])
+        cat.suggestions = [x for x in cat.suggestions if x["mid"] != sugg["mid"]]
+        self.save_soon()
+        self.changed()
+        if not approve:
+            toast_info(tl("Предложение скрыто"))
+            return
+        text = "%s @%s" % (CATALOG_TAG, sugg["u"])
+        self.copy_and_open(text, cat.chat, CATALOG, None, tl("Текст скопирован — опубликуйте его в канале каталога"))
+
+    def catalog_remove(self, u):
+        cat = self.catalog
+        e = next((x for x in cat.entries() if x["u"].lower() == u.lower()), None)
+        if e is None:
+            return
+        self.copy_and_open(None, cat.chat, CATALOG, e["mid"], tl("Удалите этот пост — канал пропадёт из каталога"))
 
     def player_skins(self):
         inst = getattr(self, "_skins", None)
