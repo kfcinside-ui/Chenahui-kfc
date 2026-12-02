@@ -1166,7 +1166,7 @@ class MyWavePlugin(BasePlugin):
         if not items:
             toast_err(tl("Telegram не отдал треки — проверьте соединение и запустите ещё раз"))
             return
-        if random.random() < MEME_CHANCE and meme_ready():
+        if self.get_setting("cassette_meme", False) and random.random() < MEME_CHANCE and meme_ready():
             ui(lambda: self._meme_then(lambda: self._begin(items)))
         else:
             ui(lambda: self._begin(items))
@@ -2640,6 +2640,8 @@ class MyWavePlugin(BasePlugin):
                    subtext=tl("Счётчик прослушанных подряд внизу панели и в плеере")),
             Switch(key="fun_facts", text=tl("Фан-факты у звёздочки"), default=True,
                    subtext=tl("Короткий факт об исполнителе на экране волны, по нажатию — полный текст")),
+            Switch(key="cassette_meme", text=tl("Мужик с кассетой"), default=False,
+                   subtext=tl("Иногда при запуске волны (примерно в 1 из 10 раз) показывается короткий мем, музыка начинается, когда кассета падает")),
             Divider(),
         ]
         rows += self._lfm_rows(lfm_user, pending)

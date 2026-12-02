@@ -41,7 +41,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.13"
+VERSION = "2.3.14"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -132,7 +132,7 @@ MOOD_KEYS = ["sad", "energetic", "calm", "dark", "happy", "love", "nostalgia", "
              "dreamy", "melancholy", "workout", "focus", "road", "party", "sleep"]
 MOOD_WEIGHT = 1.0
 MOOD_DIRECT = 1.0
-MEME_CHANCE = 0.0005
+MEME_CHANCE = 0.1
 MEME_MS = 6000
 MEME_DROP_MS = 3950
 MOOD_ARTIST = 0.6
@@ -700,6 +700,8 @@ EN.update({"Из Music Library": "From Music Library",
            "Плейлист «%s» отключён от волны": "Playlist «%s» is disconnected from the wave",
            "Плейлист «%s» подключён к волне": "Playlist «%s» is connected to the wave",
            "Фан-факты у звёздочки": "Fun facts by the spark",
+           "Мужик с кассетой": "The cassette guy",
+           "Иногда при запуске волны (примерно в 1 из 10 раз) показывается короткий мем, музыка начинается, когда кассета падает": "Now and then (about 1 in 10 starts) a short meme plays when the wave starts; the music begins when the cassette drops",
            "Короткий факт об исполнителе на экране волны, по нажатию — полный текст": "A short fact about the artist on the wave screen, tap for the full text",
            "Случайный факт": "Random fact", "Ещё факт": "Another fact", " (готовый)": " (reused)", "Ассеты": "Assets", "нет: %s": "no: %s", "Экран волны": "Wave screen",
            "Экран волны не открылся: %s": "The wave screen did not open: %s",
