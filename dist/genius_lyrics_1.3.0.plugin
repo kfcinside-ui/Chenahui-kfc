@@ -1,8 +1,8 @@
 __id__ = "genius_lyrics"
 __name__ = "Тексты с Genius · Genius Lyrics"
-__description__ = "Подставляет текст песни в плеер exteraGram, когда своего текста у трека нет.\n\n• Сначала ищет текст с разметкой по времени: в самом файле трека, LRCLIB, Яндекс Музыка (с вашим токеном), NetEase, Kugou — такой текст идёт под ход песни\n• Название чистится от «(Official Video)», «[Lyrics]» и подобного, транслит («Korol i Shut») узнаётся\n• Sped up / slowed и другие версии трека получают тайминги оригинала с подгонкой\n• Если размеченного нет нигде — обычный текст (Яндекс, LRCLIB, Genius); примерные тайминги для него включаются в настройках\n• Настройки → «Текущий трек»: выбрать другой текст и сдвинуть тайминги\n• Найденные тексты сохраняются, повторно сеть не нужна\n\n———\n\nFills in lyrics in the exteraGram player when a track has none of its own.\n\n• Time-synced first: the track file itself, LRCLIB, Yandex Music (with your token), NetEase, Kugou\n• Titles are cleaned of «(Official Video)», «[Lyrics]» etc., transliterated names are recognised\n• Sped up / slowed and other versions get the original's timings, adjusted\n• Otherwise plain lyrics (Yandex, LRCLIB, Genius); approximate timings for them can be turned on in the settings\n• Settings → «Current track»: pick other lyrics and shift the timings\n• Found lyrics are cached"
+__description__ = "Подставляет текст песни в плеер exteraGram, когда своего текста у трека нет.\n\n• Сначала ищет текст с разметкой по времени: в самом файле трека, LRCLIB, Яндекс Музыка (с вашим токеном), NetEase, Kugou — такой текст идёт под ход песни\n• Название чистится от «(Official Video)», «[Lyrics]», Spotify-id и подобного; транслит («Korol i Shut») и трек без исполнителя («Kendrick Lamar Bitch, Don't Kill My Vibe») узнаются\n• Sped up / slowed и другие версии трека получают тайминги оригинала с подгонкой; у эдитов и ремиксов без своего текста берётся текст оригинала\n• Если размеченного нет нигде — обычный текст (Яндекс, LRCLIB, Genius, lyrics.ovh) с примерными таймингами по длине строк и громкости трека\n• Настройки → «Текущий трек»: выбрать другой текст и сдвинуть тайминги\n• Найденные тексты сохраняются, повторно сеть не нужна\n\n———\n\nFills in lyrics in the exteraGram player when a track has none of its own.\n\n• Time-synced first: the track file itself, LRCLIB, Yandex Music (with your token), NetEase, Kugou\n• Titles are cleaned of «(Official Video)», «[Lyrics]», Spotify ids etc.; transliterated names and tracks with no artist tag are recognised\n• Sped up / slowed and other versions get the original's timings, adjusted; edits and remixes with no lyrics of their own get the original's words\n• Otherwise plain lyrics (Yandex, LRCLIB, Genius, lyrics.ovh) with approximate timings from line lengths and the track's loudness\n• Settings → «Current track»: pick other lyrics and shift the timings\n• Found lyrics are cached"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.2.2"
+__version__ = "1.3.0"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=13.1.1"
 __sdk_version__ = ">=1.4.6.1"
@@ -32,7 +32,8 @@ SHEET = "com.exteragram.messenger.player.MusicPlayerSheet"
 PLAYER_ACTIONS = "com.exteragram.messenger.player.PlayerActions"
 SEARCH_URLS = ("https://genius.com/api/search/multi?per_page=5&q=%s", "https://genius.com/api/search/song?per_page=10&q=%s")
 LRCLIB = "https://lrclib.net/api/search"
-NE_SEARCH = "https://music.163.com/api/search/get"
+NE_SEARCH = "https://music.163.com/api/cloudsearch/pc"
+OVH = "https://api.lyrics.ovh/v1/%s/%s"
 NE_LYRIC = "https://music.163.com/api/song/lyric"
 KUGOU = "https://lyrics.kugou.com"
 YM_API = "https://api.music.yandex.net"
@@ -42,13 +43,13 @@ DUR_SLACK = 4.0         # seconds a synced source may differ from the playing fi
 VERSION_SLACK = 20.0    # another cut of the same song (remaster, single): timings kept as they are, marked approximate
 SPEED_MIN, SPEED_MAX = 0.6, 1.5   # sped up / slowed: the original's timings are stretched by the length ratio
 SOURCE_NAMES = {"file": "Файл трека", "lrclib": "LRCLIB", "yandex": "Яндекс Музыка", "netease": "NetEase", "kugou": "Kugou",
-                "genius": "Genius"}
+                "ovh": "lyrics.ovh", "genius": "Genius"}
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 STATE_LOADED = 3
 POLL_MS = 400
 POLL_MAX = 25           # ~10 s for the player's own lookup to finish
 CACHE_MAX = 600
-CACHE_V = 2             # entries of older versions that found nothing or only plain text are looked up again
+CACHE_V = 3             # entries of older versions that found nothing or only plain text are looked up again
 MISS_TTL = 3 * 86400.0  # a «found nothing» answer is retried after three days
 OFFSET_STEP = 500
 
@@ -79,6 +80,8 @@ EN = {
     "Под ход песни · много зарубежной музыки": "Time-synced · lots of international music",
     "Под ход песни · зарубежная музыка": "Time-synced · international music",
     "Обычный текст, если размеченного нигде нет": "Plain lyrics when no synced ones exist",
+    "Обычный текст · запасной источник": "Plain lyrics · fallback source",
+    "оригинал": "original",
     "Файл трека": "Track file",
     "Текст из самого файла": "Lyrics from the file itself",
     "Вшитый в mp3 / flac текст, без сети": "Embedded in mp3 / flac, no network",
@@ -189,8 +192,15 @@ UNKNOWN = {"unknown artist", "unknown", "неизвестный исполнит
            "unknown title", "неизвестное название", "без названия", "untitled"}
 
 
+_SPOTIFY_ID = re.compile(r"[\(\[\{]?\s*\bsp(?:otify)?[\s:_-]+[A-Za-z0-9]{22}\b\s*[\)\]\}]?")
+_SPACED = re.compile(r"(?<!\S)(?:[A-ZА-ЯЁ0-9] ){3,}[A-ZА-ЯЁ0-9](?!\S)")
+_SPACED_LOW = re.compile(r"(?<!\S)(?:\w ){3,}\w(?!\S)")
+
+
 def _clean_part(s, flags):
     s = _EMOJI.sub(" ", s or "")
+    s = _SPOTIFY_ID.sub(" ", s)
+    s = _SPACED.sub(lambda m: m.group(0).replace(" ", ""), s)
 
     def group(m):
         inner = m.group(0)[1:-1]
@@ -254,7 +264,8 @@ def norm(s, cut_feat=True):
         s = _FEAT.sub("", s)
     s = re.sub(r"\s+-\s+.*$", "", s) if " - " in s and cut_feat else s
     s = _PUNCT.sub(" ", s)
-    return " ".join(s.split())
+    s = _SPACED_LOW.sub(lambda m: m.group(0).replace(" ", ""), " ".join(s.split()))
+    return s
 
 
 def artists_of(s):
@@ -331,14 +342,19 @@ def match(want, c, dur=0.0, mode="strict"):
     differently written artist). version / plain: any length, title and artist must agree."""
     wt = norm(want["title"])
     t = max(ratio_t(wt, norm(x or "")) for x in (c.get("title"), c.get("title2")))
+    wa = want["artist"]
+    a = None
+    if not wa and t < 0.72 and c.get("artist"):
+        # «Kendrick Lamar Bitch, Don't Kill My Vibe» with no artist tag: the artist is in the title
+        both = ratio_t(norm_full(want["title"]), norm_full("%s %s" % (c.get("artist"), norm(c.get("title") or ""))))
+        if both >= 0.85:
+            t, a = both, both
     if t < 0.72:
         return 0.0
     names = []
     for x in (c.get("artist"), c.get("artist2")):
         if x:
             names += artists_of(x) + [norm_full(x)]
-    wa = want["artist"]
-    a = None
     if wa:
         wants = (artists_of(wa) or [norm(wa)]) + [norm_full(wa)]
         a = max([ratio_t(w, n) for w in wants for n in names if w and n] or [0.0])
@@ -363,6 +379,8 @@ def loose_score(want, c):
     """For the hand-picked list: (score, same artist) for everything with a similar title; score 0 = leave out."""
     wt = norm(want["title"])
     t = max(ratio_t(wt, norm(x or "")) for x in (c.get("title"), c.get("title2")))
+    if not want["artist"] and t < 0.6 and c.get("artist"):
+        t = ratio_t(norm_full(want["title"]), norm_full("%s %s" % (c.get("artist"), norm(c.get("title") or ""))))
     if t < 0.6:
         return 0.0, False
     if not want["artist"]:
@@ -418,7 +436,7 @@ def ranked(cands, want, dur, mode):
             continue
         sc = match(want, c, dur, "strict" if mode == "strict" else "plain")
         if sc > 0:
-            out.append((sc, c))
+            out.append((sc - (0.3 if other_cut(want, c) else 0.0), c))
     out.sort(key=lambda x: -x[0])
     return [c for _, c in out]
 
@@ -788,9 +806,24 @@ def netease_batches(s, want, dur):
     for it in ((r.json() or {}).get("result") or {}).get("songs") or []:
         sid = it.get("id")
         out.append({"src": "netease", "id": "netease:%s" % sid, "nid": sid, "sync": True, "title": it.get("name"),
-                    "artist": ", ".join(a.get("name") or "" for a in it.get("artists") or []),
-                    "dur": (it.get("duration") or 0) / 1000.0})
+                    "title2": " ".join(it.get("alia") or []) or None,
+                    "artist": ", ".join(a.get("name") or "" for a in it.get("ar") or it.get("artists") or []),
+                    "dur": (it.get("dt") or it.get("duration") or 0) / 1000.0})
     yield out
+
+
+def ovh_lines(s, want):
+    """Plain text from lyrics.ovh, asked by exact artist and title (nothing to rank: it answers or it does not)."""
+    if not want["artist"] or not want["title"]:
+        return []
+    a = re.split(r"\s*(?:,|;|&|\bfeat\.?|\bft\.?)\s*", want["artist"], flags=re.I)[0].strip() or want["artist"]
+    r = s.get(OVH % (urlparse.quote(a, safe=""), urlparse.quote(want["title"], safe="")), timeout=(6, 12))
+    if r.status_code != 200:
+        return []
+    lines = plain_lines((r.json() or {}).get("lyrics") or "")
+    if lines and lines[0].lower().startswith("paroles de la chanson"):
+        lines = plain_lines("\n".join(lines[1:]))
+    return lines
 
 
 def netease_lyric(s, sid):
@@ -919,6 +952,39 @@ def song_hits(data):
     return uniq
 
 
+_EDIT = re.compile(r"\b(?:edit|remix|rmx|mix|flip|bootleg|vip|mashup|rework|refix|re-?edit|version|ver\.?|ремикс|"
+                   r"версия|перезалив|phonk|funk|hardstyle|house|bass\s*boost(?:ed)?|8d|tiktok)\b", re.I)
+
+
+def base_title(title):
+    """«buttercup (larp edit)» -> «buttercup»; «Song - Someone Remix» -> «Song»; '' when nothing marks a variant."""
+    t = title or ""
+    out = _GROUP.sub(lambda m: " " if _EDIT.search(m.group(0)) else m.group(0), t)
+    parts = _DASH.split(out)
+    while len(parts) > 1 and _EDIT.search(parts[-1]):
+        parts.pop()
+    out = " ".join(" - ".join(parts).split()).strip(" -–—_.")
+    return out if out and out.lower() != " ".join(t.split()).lower() and len(norm(out)) >= 2 else ""
+
+
+def title_owner(s, title):
+    """The artist a song title belongs to on LRCLIB when one artist clearly owns it, else ''."""
+    counts, names = {}, {}
+    for c in lrclib_query(s, {"track_name": title}):
+        if ratio_t(norm(title), norm(c.get("title") or "")) < 0.9 or other_cut({"title": title}, c):
+            continue
+        k = norm_full(c.get("artist"))
+        if k:
+            counts[k] = counts.get(k, 0) + 1
+            names.setdefault(k, c.get("artist"))
+    if not counts:
+        return ""
+    order = sorted(counts.values(), reverse=True) + [0]
+    top = max(counts, key=counts.get)
+    return names[top] if (counts[top] >= 2 and counts[top] >= 2 * order[1]) or \
+        (counts[top] >= 4 and counts[top] >= 1.5 * order[1]) else ""
+
+
 def mp_port_token():
     """The Yandex Music token saved in the MP port plugin, if it is installed (so it is not asked twice)."""
     try:
@@ -984,7 +1050,7 @@ def approx_times(lines, dur, env=None):
             around = sm[max(0, i - 8):i + 9]
             if sm[i] == min(sm[i - 4:i + 5]) and sm[i] < 0.75 * (sum(around) / len(around)):
                 dips.append((i + 1) * step)
-    start = m0 + _clamp(0.07 * dur, 4.0, 15.0)
+    start = m0 + _clamp(0.05 * dur, 4.0, 25.0)
     end = m1 - _clamp(0.05 * dur, 3.0, 12.0)
     if end - start < 15:
         start, end = dur * 0.05, dur * 0.97
@@ -992,7 +1058,7 @@ def approx_times(lines, dur, env=None):
     w = [[syllables(t) for t in sec] for sec in secs]
     total = float(sum(sum(x) for x in w))
     gaps = len(secs) - 1
-    u = min(span / (total + 4.0 * gaps), 0.55)       # seconds per syllable; nobody sings slower, the rest is pauses
+    u = min(span / (total + 8.0 * gaps), 0.55)       # seconds per syllable; nobody sings slower, the rest is pauses
     pause = (span - total * u) / gaps if gaps else 0.0
     starts, t = [], start
     for x in w:
@@ -1257,11 +1323,12 @@ class GeniusLyricsPlugin(BasePlugin):
             Switch(key="src_netease", text="NetEase", subtext=tl("Под ход песни · много зарубежной музыки"), default=True),
             Switch(key="src_kugou", text="Kugou", subtext=tl("Под ход песни · зарубежная музыка"), default=True),
             Switch(key="src_genius", text="Genius", subtext=tl("Обычный текст, если размеченного нигде нет"), default=True),
+            Switch(key="src_ovh", text="lyrics.ovh", subtext=tl("Обычный текст · запасной источник"), default=True),
             Header(text=tl("Тайминги")),
             Switch(key="versions", text=tl("Тайминги другой версии"),
                    subtext=tl("Sped up / slowed растягиваются по длине, ремастеры — примерно"), default=True),
             Switch(key="approx", text=tl("Примерные тайминги для обычного текста"),
-                   subtext=tl("Угадываются по длине строк и громкости · часто мимо на несколько секунд"), default=False),
+                   subtext=tl("Угадываются по длине строк и громкости · часто мимо на несколько секунд"), default=True),
             Header(text=tl("Обслуживание")),
             Text(text=tl("Текущий трек"), icon="msg_media", subtext=self.current_line(),
                  on_click=lambda v: ui(self.show_current)),
@@ -1533,6 +1600,36 @@ class GeniusLyricsPlugin(BasePlugin):
         return []
 
     def find(self, want, dur, path):
+        """find_one, then for an edit / remix with no lyrics of its own: the words of the original song (the same
+        artist, or the one artist the base title belongs to)."""
+        got = self.find_one(want, dur, path)
+        if got or not want["title"]:
+            return got
+        base = base_title(want["title"])
+        if not base:
+            return None
+        tries = [{"artist": want["artist"], "title": base, "speed": want.get("speed")}] if want["artist"] else []
+        try:
+            owner = title_owner(self.session(), base)
+        except Exception:
+            owner = ""
+        if owner and (not want["artist"] or ratio_t(norm(owner), norm(want["artist"])) < 0.85):
+            tries.append({"artist": owner, "title": base, "speed": want.get("speed")})
+        errors = self.status.get("errors")
+        for w2 in tries:
+            try:
+                got = self.find_one(w2, dur, None)
+            except Exception:
+                got = None
+            if got:
+                got["found"] = "%s — %s (%s)" % (w2["artist"], w2["title"], tl("оригинал"))
+                if got.get("synced") and not got.get("approx"):
+                    got["approx"] = True
+                return got
+        self.status["errors"] = errors
+        return None
+
+    def find_one(self, want, dur, path):
         """In order: synced text in the file; a synced text of the same version online; of another version, adjusted;
         plain text (file, Yandex, LRCLIB, Genius). {'src', 'synced' | 'lines', ...} or None. A failing source does
         not stop the next one; when every source failed, the errors are raised."""
@@ -1599,6 +1696,15 @@ class GeniusLyricsPlugin(BasePlugin):
             except Exception as e:
                 failed.add("genius")
                 errors.append("Genius: %s" % e)
+        if self.get_setting("src_ovh", True) and want["artist"]:
+            tried.add("ovh")
+            try:
+                lines = ovh_lines(s, want)
+                if sum(1 for ln in lines if ln) >= 3:
+                    return {"src": "ovh", "lines": lines}
+            except Exception as e:
+                failed.add("ovh")
+                errors.append("lyrics.ovh: %s" % e)
         self.status["errors"] = "; ".join(errors) or "-"
         if tried and failed >= tried:
             raise RuntimeError(self.status["errors"])
@@ -1618,6 +1724,14 @@ class GeniusLyricsPlugin(BasePlugin):
                             pool.append(c)
             except Exception as e:
                 log("%s: %s" % (name, e))
+        if self.get_setting("src_ovh", True) and want["artist"]:
+            try:
+                lines = ovh_lines(s, want)
+                if sum(1 for ln in lines if ln) >= 3:
+                    pool.append({"src": "ovh", "id": "ovh", "title": want["title"], "artist": want["artist"],
+                                 "plain": "\n".join(lines)})
+            except Exception as e:
+                log("ovh: %s" % e)
         rank = {"synced": 0, "version": 1, "plain": 2}
         out, same = [], set()
         for c in pool:
@@ -1646,7 +1760,7 @@ class GeniusLyricsPlugin(BasePlugin):
     # ---- approximate timings
     def approx_later(self, lv, cur, key, entry, gen):
         """Plain lyrics get approximate timings in the background; they replace the plain text when ready."""
-        if entry.get("synced") or entry.get("noapprox") or not entry.get("lines") or not self.get_setting("approx", False):
+        if entry.get("synced") or entry.get("noapprox") or not entry.get("lines") or not self.get_setting("approx", True):
             return
         path = local_path(cur["mo"])
 
