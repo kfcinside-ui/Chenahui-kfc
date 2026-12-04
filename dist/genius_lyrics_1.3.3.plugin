@@ -2,7 +2,7 @@ __id__ = "genius_lyrics"
 __name__ = "Тексты с Genius · Genius Lyrics"
 __description__ = "Подставляет текст песни в плеер exteraGram, когда своего текста у трека нет.\n\n• Сначала ищет текст с разметкой по времени: в самом файле трека, LRCLIB, Яндекс Музыка (с вашим токеном), NetEase, Kugou — такой текст идёт под ход песни\n• Название чистится от «(Official Video)», «[Lyrics]», Spotify-id и подобного; транслит («Korol i Shut») и трек без исполнителя («Kendrick Lamar Bitch, Don't Kill My Vibe») узнаются\n• Sped up / slowed и другие версии трека получают тайминги оригинала с подгонкой; у эдитов и ремиксов без своего текста берётся текст оригинала\n• Если размеченного нет нигде — обычный текст (Яндекс, LRCLIB, Genius, lyrics.ovh) с примерными таймингами по длине строк и громкости трека\n• Настройки → «Текущий трек»: выбрать другой текст, сдвинуть тайминги или разметить строки вручную по ходу песни — получаются точные тайминги, как на LRCLIB\n• Поиск идёт сразу и по всем серверам параллельно; если текста нет нигде, на странице «Текст не найден» видно время ответа каждого сервера и кто не ответил\n• Найденные тексты сохраняются, повторно сеть не нужна\n\n———\n\nFills in lyrics in the exteraGram player when a track has none of its own.\n\n• Time-synced first: the track file itself, LRCLIB, Yandex Music (with your token), NetEase, Kugou\n• Titles are cleaned of «(Official Video)», «[Lyrics]», Spotify ids etc.; transliterated names and tracks with no artist tag are recognised\n• Sped up / slowed and other versions get the original's timings, adjusted; edits and remixes with no lyrics of their own get the original's words\n• Otherwise plain lyrics (Yandex, LRCLIB, Genius, lyrics.ovh) with approximate timings from line lengths and the track's loudness\n• Settings → «Current track»: pick other lyrics, shift the timings or time the lines by hand while the song plays (exact timings, like LRCLIB)\n• Searches start at once on every server in parallel; when nothing is found, the «Lyrics not found» page shows each server's response time and which ones timed out\n• Found lyrics are cached"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.3.2"
+__version__ = "1.3.3"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=13.1.1"
 __sdk_version__ = ">=1.4.6.1"
@@ -78,9 +78,8 @@ EN = {
     "Источники": "Sources",
     "Под ход песни · нечёткий поиск": "Time-synced · fuzzy search",
     "Яндекс Музыка": "Yandex Music",
-    "Под ход песни · нужен токен (берётся из MP port)": "Time-synced · needs a token (taken from MP port)",
+    "Под ход песни · нужен токен": "Time-synced · needs a token",
     "Токен Яндекс Музыки": "Yandex Music token",
-    "Пусто — взять из MP port": "Empty: take it from MP port",
     "Под ход песни · много зарубежной музыки": "Time-synced · lots of international music",
     "Под ход песни · зарубежная музыка": "Time-synced · international music",
     "Обычный текст, если размеченного нигде нет": "Plain lyrics when no synced ones exist",
@@ -1459,8 +1458,8 @@ class GeniusLyricsPlugin(BasePlugin):
             Header(text=tl("Источники")),
             Switch(key="src_file", text=tl("Текст из самого файла"), subtext=tl("Вшитый в mp3 / flac текст, без сети"), default=True),
             Switch(key="src_lrclib", text="LRCLIB", subtext=tl("Под ход песни · нечёткий поиск"), default=True),
-            Switch(key="src_yandex", text=tl("Яндекс Музыка"), subtext=tl("Под ход песни · нужен токен (берётся из MP port)"), default=True),
-            Input(key="ym_token", text=tl("Токен Яндекс Музыки"), default="", subtext=tl("Пусто — взять из MP port")),
+            Switch(key="src_yandex", text=tl("Яндекс Музыка"), subtext=tl("Под ход песни · нужен токен"), default=True),
+            Input(key="ym_token", text=tl("Токен Яндекс Музыки"), default=""),
             Switch(key="src_netease", text="NetEase", subtext=tl("Под ход песни · много зарубежной музыки"), default=True),
             Switch(key="src_kugou", text="Kugou", subtext=tl("Под ход песни · зарубежная музыка"), default=True),
             Switch(key="src_genius", text="Genius", subtext=tl("Обычный текст, если размеченного нигде нет"), default=True),
