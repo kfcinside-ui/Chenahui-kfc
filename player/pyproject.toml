@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pocketplayer"
+version = "0.1.0"
+description = "Pocket music player for Raspberry Pi Zero 2 W"
+requires-python = ">=3.11"
+dependencies = [
+    "pillow",
+    "mutagen",
+    "luma.oled",
+    "python-mpv",
+]
+
+[project.optional-dependencies]
+# On the Pi most of these come from apt (see install.sh); listed for completeness.
+pi = ["gpiozero", "lgpio", "smbus2", "spidev"]
+yandex = ["yandex-music"]
+dev = ["luma.emulator", "pygame", "pytest"]
+
+[tool.setuptools.packages.find]
+include = ["pocketplayer*"]
+
+[tool.setuptools.package-data]
+pocketplayer = ["ui/fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,61 @@
+"""Entry point: python -m pocketplayer [--hal auto|pi|emu|headless] [--data DIR]"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import logging.handlers
+import sys
+
+from . import config
+
+
+def setup_logging(cfg, verbose: bool) -> None:
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG if verbose else logging.INFO)
+    console = logging.StreamHandler(sys.stderr)
+    console.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    root.addHandler(console)
+    try:
+        cfg.logs_dir.mkdir(parents=True, exist_ok=True)
+        fh = logging.handlers.RotatingFileHandler(cfg.logs_dir / "player.log",
+                                                  maxBytes=1_000_000, backupCount=3)
+        fh.setLevel(logging.WARNING)
+        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        root.addHandler(fh)
+    except OSError as e:
+        logging.warning("file logging disabled: %s", e)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="pocketplayer")
+    ap.add_argument("--hal", default="auto", choices=["auto", "pi", "emu", "headless"])
+    ap.add_argument("--data", help="data directory (default: /data on the Pi, ./devdata on a PC)")
+    ap.add_argument("--scale", type=int, default=4, help="emulator window scale")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    args = ap.parse_args(argv)
+
+    cfg = config.load(args.data)
+    cfg.ensure_dirs()
+    setup_logging(cfg, args.verbose)
+
+    from .hal import make_hal
+    hal = make_hal(args.hal, cfg, args.scale)
+
+    # Show something before the heavy imports (mpv, library, yandex).
+    from .ui.splash import splash
+    hal.display.show(splash())
+
+    from .app import App
+    app = App(cfg, hal)
+    try:
+        app.run()
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        hal.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
