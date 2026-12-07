@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import math
 import queue
+import shutil
 import time
 
 from . import sdnotify
@@ -20,6 +21,7 @@ from .input.poller import KnobPoller
 from .library import db
 from .library.browse import Library
 from .library.workers import CoverWorker, ScanWorker
+from .net.upload import UploadMode
 from .playback.controller import Player
 from .power.battery import BatteryPolicy, PowerOff, Warn
 from .power.monitor import PowerMonitor
@@ -28,9 +30,11 @@ from .ui import poster as P
 from .ui import theme as T
 from .ui.burnin import PixelShift
 from .ui.screen_power import ScreenPower
-from .ui.menus import LIKED, UNLIKED
+from .ui.menus import LIKED, UNLIKED, Entry
 from .ui.screens import afisha as A
 from .ui.ui import LOCK_S, UI
+from .ui.ymenus import YandexMenus
+from .yandex.hub import YandexHub
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +45,8 @@ AUDIO_EVENTS = (AudioStarted, AudioEnded, AudioError)
 
 
 class App:
-    def __init__(self, cfg, hal, clock=time.monotonic, audio_factory=None, cover_finder=None):
+    def __init__(self, cfg, hal, clock=time.monotonic, audio_factory=None, cover_finder=None,
+                 yandex_client=None, disk=shutil.disk_usage, wall=time.time):
         self.cfg = cfg
         self.hal = hal
         self.clock = clock
@@ -67,6 +72,9 @@ class App:
         self.player = Player(cfg.audio, audio, self._resolve, clock,
                              volume_step=cfg.knob.volume_step, on_change=self._on_player_change)
         self.state = StateStore(cfg.state_dir / "state.json")
+        self.yandex = YandexHub(self, client=yandex_client, disk=disk, wall=wall)
+        self.ymenus = YandexMenus(self, self.yandex)
+        self.upload: UploadMode | None = None
 
         d = cfg.display
         self.screen = ScreenPower(d.off_paused_s, d.off_playing_s)
@@ -109,7 +117,8 @@ class App:
         data = self.state.load()
         try:
             self.player.restore(data.get("player") or {}, self.cfg.audio.max_boot_volume)
-        except (ValueError, TypeError, KeyError) as e:
+            self.yandex.wave.restore(data.get("wave") or {})
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
             log.warning("saved queue unusable: %s", e)
         self.set_brightness(int(data.get("brightness", self.brightness)) % 3, save=False)
         self.player.resume(autoplay=True)
@@ -122,6 +131,7 @@ class App:
         self.knob.start()
         self.power.start()
         self.covers.start()
+        self.yandex.start()
         self.boot()
         sdnotify.notify("READY=1")
 
@@ -131,6 +141,10 @@ class App:
         self.power.stop()
         self.covers.stop()
         self.scanner.stop()
+        self.yandex.stop()
+        if self.upload is not None:
+            self.upload.close()
+            self.upload = None
         if not self.halted:
             self.save(force=True)
             if self.quit_reason == "sigterm" and self.hal.system.stopping():
@@ -220,7 +234,22 @@ class App:
                 self.ui.show("lock", now, LOCK_S)
                 self.dirty = True
             return
+        if self.upload is not None:
+            self._upload_gesture(g, now)
+            return
         self.ui.gesture(g, now)
+        self.dirty = True
+
+    def _upload_gesture(self, g, now: float) -> None:
+        if isinstance(g, (Press, HoldStart)) and self.ui.overlay is not None and self.ui.overlay.kind != "hold":
+            self.ui.overlay = None
+        if isinstance(g, Press):
+            if g.button in (Btn.BACK, Btn.MENU):
+                self.stop_upload(now)
+            elif g.button == Btn.PLAY:
+                self.player.toggle_pause()
+            elif g.button == Btn.NEXT:
+                self.player.next()
         self.dirty = True
 
     def _menu_hold(self, g, now: float) -> None:
@@ -268,6 +297,8 @@ class App:
             if ev.reading is not None and ev.reading != self.battery:
                 self.battery = ev.reading
                 self.dirty = True
+            if ev.reading is not None:
+                self.yandex.service.set_charging(self.policy.charging(ev.reading))
             self._power(self.policy.reading(ev.reading, ev.t), now)
         elif isinstance(ev, LowBatteryPin):
             if ev.low:
@@ -279,6 +310,8 @@ class App:
             self.dirty = True
         elif isinstance(ev, ScanDone):
             self._scan_done(ev, now)
+        elif self.yandex.handle(ev, now):
+            self.dirty = True
 
     def _knob(self, clicks: int, now: float) -> None:
         if self._shutdown_at is not None:
@@ -353,9 +386,13 @@ class App:
     def _on_player_change(self, what: str) -> None:
         self.dirty = True
         if what == "track":
-            self._request_inks()
+            self.yandex.track_changed()
+            self.request_inks()
             self.save()
-        elif what in ("pause", "finished"):
+        elif what == "finished":
+            self.yandex.finished(self.clock())
+            self.save()
+        elif what == "pause":
             self.save()
         elif what == "sleep":
             self.sleep_choice = None
@@ -369,11 +406,22 @@ class App:
         if item.kind == "local":
             p = self.cfg.music_dir / item.ref
             return str(p) if p.is_file() else None
+        if item.kind == "yandex":
+            return self.yandex.resolve(item)
         return None
+
+    def play(self, items, start: int = 0) -> None:
+        """Play a list the user picked (the wave, if it was on, stops)."""
+        self.yandex.wave.stop()
+        self.player.play_items(items, start)
 
     def like_current(self):
         cur = self.player.current
-        if cur is None or cur.kind != "local":
+        if cur is None:
+            return None
+        if cur.kind == "yandex":
+            return self.yandex.toggle_like(cur.ref)
+        if cur.kind != "local":
             return None
         on = self.library.toggle_favorite(cur.ref)
         return LIKED if on else UNLIKED
@@ -419,10 +467,36 @@ class App:
             self.hal.display.show(A.message("Не выключилось", "Всё сохранено, можно сдвигать ползунок"))
 
     def extra_root_entries(self) -> list:
-        return []
+        return [self.ymenus.root_entry()]
+
+    def late_root_entries(self) -> list:
+        return [Entry("Режим загрузки", "копировать музыку по Wi-Fi", act=self.start_upload)]
 
     def extra_settings_entries(self) -> list:
         return []
+
+    def extra_about_entries(self) -> list:
+        return self.ymenus.about_entries()
+
+    # -- upload mode ------------------------------------------------------------------
+
+    def start_upload(self):
+        if self.upload is None:
+            now = self.clock()
+            self.upload = UploadMode(self.hal.system, self.yandex.service.set_hold, now)
+            self.upload.poll(now)
+        self.ui.close_menu()
+        self.dirty = True
+
+    def stop_upload(self, now: float) -> None:
+        if self.upload is None:
+            return
+        self.upload.close()
+        self.upload = None
+        log.info("upload mode off")
+        self.rescan(manual=True)
+        self.ui.toast("Ищу новые файлы", now)
+        self.dirty = True
 
     # -- inks -------------------------------------------------------------------------
 
@@ -441,18 +515,25 @@ class App:
             self._inks[key] = inks
         return inks
 
-    def _request_inks(self) -> None:
+    def request_inks(self) -> None:
         for item in (self.player.current, self.player.queue.peek_next()):
-            if item is None or item.kind != "local":
+            if item is None:
                 continue
             key = self._album_key(item)
-            if self.library.get_inks(key) is None:
+            if self.library.get_inks(key) is not None:
+                continue
+            if item.kind == "local":
                 self.covers.request(key, self.cfg.music_dir / item.ref)
+            elif item.kind == "yandex":
+                cover = self.yandex.cover_for(item)
+                if cover is not None:
+                    self.covers.request(key, cover)
 
     # -- state -------------------------------------------------------------------------
 
     def _snapshot(self) -> dict:
-        return {"player": self.player.snapshot(), "brightness": self.brightness}
+        return {"player": self.player.snapshot(), "brightness": self.brightness,
+                "wave": self.yandex.wave.snapshot()}
 
     def save(self, force: bool = False) -> None:
         snap = self._snapshot()
@@ -478,6 +559,14 @@ class App:
                 self._do_shutdown()
             return
         self.player.tick(now)
+        if self.yandex.wave.active:
+            self.yandex.wave.tick()
+        if self.upload is not None:
+            if self.upload.poll(now):
+                self.dirty = True
+            if self.upload.expired(now):
+                log.info("upload mode: idle, leaving")
+                self.stop_upload(now)
         if now >= self._next_save and self.player.playing:
             self.save()
         if self.ui.expire(now):
@@ -515,7 +604,8 @@ class App:
         b = self.battery
         return A.Status(battery=b.soc if b else None,
                         charging=self.policy.charging(b),
-                        locked=self.locked, sleep_left=self.player.sleep_left(now))
+                        locked=self.locked, sleep_left=self.player.sleep_left(now),
+                        wifi=self.yandex.service.radio or self.upload is not None)
 
     def _maybe_render(self, now: float) -> None:
         if self.halted or not self.screen.on or not self.dirty:
@@ -531,4 +621,7 @@ class App:
     def render(self, now: float):
         if self._shutdown_at is not None:
             return A.shutting_down()
+        if self.upload is not None and self.ui.overlay is None:
+            u = self.upload
+            return A.upload(u.phase(now), u.ip, u.clients, u.left_min(now), self.current_inks())
         return self.ui.render(now, self.status(now))

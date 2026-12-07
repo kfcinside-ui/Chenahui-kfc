@@ -92,6 +92,10 @@ class System(ABC):
     def timesync(self) -> bool:
         return False
 
+    def ssh_clients(self) -> int:
+        """Established SSH connections (rsync and scp run over SSH)."""
+        return 0
+
     def stopping(self) -> bool:
         """True while the whole system is shutting down (not a plain service restart)."""
         return False

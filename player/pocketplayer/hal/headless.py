@@ -101,6 +101,8 @@ class FakeSystem(System):
         self.ssh_on = False
         self.is_stopping = False
         self.poweroff_ok = True
+        self.connect_ok = True        # False: the radio is on but no network joins
+        self.clients = 0              # established SSH connections
 
     def poweroff(self) -> bool:
         self.calls.append(("poweroff",))
@@ -115,7 +117,7 @@ class FakeSystem(System):
         return True
 
     def wifi_connected(self) -> bool:
-        return self.wifi_on
+        return self.wifi_on and self.connect_ok
 
     def ssh(self, on: bool) -> bool:
         self.calls.append(("ssh", on))
@@ -123,7 +125,10 @@ class FakeSystem(System):
         return True
 
     def ip_address(self) -> str | None:
-        return "192.168.1.42" if self.wifi_on else None
+        return "192.168.1.42" if self.wifi_connected() else None
+
+    def ssh_clients(self) -> int:
+        return self.clients if self.ssh_on else 0
 
     def timesync(self) -> bool:
         self.calls.append(("timesync",))

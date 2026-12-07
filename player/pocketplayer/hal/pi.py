@@ -219,6 +219,15 @@ class PiSystem(System):
     def timesync(self) -> bool:
         return self._ok("timesync", timeout=40)
 
+    def ssh_clients(self) -> int:
+        """Counts established connections to port 22; needs no root."""
+        try:
+            out = subprocess.run(["ss", "-Htn", "state", "established", "( sport = :22 )"],
+                                 capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return 0
+        return sum(1 for line in out.splitlines() if line.strip())
+
 
 def make_pi(cfg) -> Hal:
     return Hal(kind="pi", display=OledSSD1351(cfg), buttons=GpioButtons(cfg),

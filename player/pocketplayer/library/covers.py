@@ -68,9 +68,13 @@ def folder_picture(folder: Path) -> Path | None:
 
 
 def load_cover(track_path: Path) -> Image.Image | None:
-    data = embedded_picture(track_path)
+    """``track_path`` may also be a picture itself (Yandex covers are saved as jpg)."""
+    is_picture = Path(track_path).suffix.lower() in IMAGE_EXT
+    data = None if is_picture else embedded_picture(track_path)
     try:
-        if data:
+        if is_picture:
+            img = Image.open(track_path)
+        elif data:
             img = Image.open(io.BytesIO(data))
         else:
             pic = folder_picture(track_path.parent)

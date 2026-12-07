@@ -198,3 +198,86 @@ def test_gain_scales_output_but_not_user_volume():
     assert r.audio.volume == 40 and r.p.volume == 80
     r.p.change_volume(1)
     assert r.audio.volume == 41
+
+
+# -- tracks that are still downloading -------------------------------------------------
+
+class Pending(Rig):
+    """Some refs resolve to PENDING until ``arrive`` is called."""
+
+    def __init__(self, pending=()):
+        super().__init__()
+        from pocketplayer.playback.controller import PENDING
+        self.pending = set(pending)
+        self.p.resolve = lambda it: PENDING if it.ref in self.pending else "/m/" + it.ref
+
+    def arrive(self, ref):
+        self.pending.discard(ref)
+
+
+def test_waits_for_the_current_track_then_plays():
+    r = Pending({"0.flac"})
+    r.p.play_items(items(2), 0)
+    r.pump()
+    assert r.p.waiting and not r.p.paused and r.audio.loads == []
+    r.run(3)
+    assert r.p.position == 0.0 and r.p.waiting
+    r.arrive("0.flac")
+    r.p.retry()
+    r.pump()
+    assert not r.p.waiting and r.audio.loads == ["/m/0.flac"]
+
+
+def test_next_arrives_in_time_for_gapless():
+    r = Pending({"1.flac"})
+    r.p.play_items(items(2), 0)
+    r.pump()
+    assert r.p._next_path is None
+    r.run(4)
+    r.arrive("1.flac")
+    r.p.refresh_next()
+    r.run(7)
+    assert r.p.current.title == "T1" and r.audio.loads == ["/m/0.flac"]   # no reload: gapless
+
+
+def test_end_of_track_with_next_still_downloading_waits_instead_of_finishing():
+    r = Pending({"1.flac"})
+    r.p.play_items(items(2), 0)
+    r.pump()
+    r.run(10.5)
+    assert r.p.current.title == "T1" and r.p.waiting and not r.p.finished
+    r.arrive("1.flac")
+    r.p.retry()
+    r.pump()
+    assert r.audio.loads[-1] == "/m/1.flac" and r.p.playing
+
+
+def test_gives_up_after_a_while_and_moves_on():
+    from pocketplayer.playback.controller import WAIT_MAX_S
+    r = Pending({"0.flac"})
+    r.p.play_items(items(3), 0)
+    r.pump()
+    r.run(WAIT_MAX_S + 1)
+    assert r.p.current.title == "T1" and not r.p.waiting and r.audio.loads == ["/m/1.flac"]
+
+
+def test_failed_download_skips_now():
+    r = Pending({"0.flac", "1.flac"})
+    r.p.play_items(items(2), 0)
+    r.pump()
+    r.p.give_up()
+    assert r.p.current.title == "T1" and r.p.waiting
+    r.p.give_up()
+    assert r.p.finished and r.p.paused and not r.p.waiting
+
+
+def test_pause_while_waiting_starts_paused():
+    r = Pending({"0.flac"})
+    r.p.play_items(items(1), 0)
+    r.pump()
+    r.p.toggle_pause()
+    assert r.p.paused and r.p.waiting
+    r.arrive("0.flac")
+    r.p.retry()
+    r.pump()
+    assert r.audio.loads == ["/m/0.flac"] and r.p.paused

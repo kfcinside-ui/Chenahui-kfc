@@ -1,4 +1,4 @@
-"""Entry point: python -m pocketplayer [--hal auto|pi|emu|headless] [--data DIR]"""
+"""Entry point: python -m pocketplayer [--hal auto|pi|emu|headless] [--data DIR] [--fake-yandex [MP3]]"""
 
 from __future__ import annotations
 
@@ -33,6 +33,9 @@ def main(argv=None) -> int:
     ap.add_argument("--hal", default="auto", choices=["auto", "pi", "emu", "headless"])
     ap.add_argument("--data", help="data directory (default: /data on the Pi, ./devdata on a PC)")
     ap.add_argument("--scale", type=int, default=4, help="emulator window scale")
+    ap.add_argument("--fake-yandex", nargs="?", const="", metavar="MP3",
+                    help="try Yandex screens without a token: a made-up catalogue; every download"
+                         " is a copy of MP3 (if given)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
 
@@ -49,7 +52,13 @@ def main(argv=None) -> int:
 
     from .app import App
     from .events import Quit
-    app = App(cfg, hal)
+    client = None
+    if args.fake_yandex is not None:
+        from pathlib import Path
+
+        from .yandex.fake import FakeYandex
+        client = FakeYandex(named=True, audio=Path(args.fake_yandex) if args.fake_yandex else None)
+    app = App(cfg, hal, yandex_client=client)
     # systemd stops us with SIGTERM: leave the loop normally so state gets saved.
     signal.signal(signal.SIGTERM, lambda *_: app.post(Quit("sigterm")))
     try:

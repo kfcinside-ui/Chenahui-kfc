@@ -14,6 +14,8 @@ from .queue import Item, Queue
 
 log = logging.getLogger(__name__)
 
+PENDING = "pending"     # resolve(): not here yet, being downloaded
+WAIT_MAX_S = 45.0       # give up on a track that doesn't arrive and move on
 SLEEP_FADE_S = 30.0
 RESTART_THRESHOLD_S = 3.0
 CUE = ((0.25, 0.3), (0.25, 1.0), (0.25, 0.3))   # (seconds, level): two short dips
@@ -38,6 +40,9 @@ class Player:
         self.suspended = False              # output released after a long pause
         self.finished = False               # reached the end of the queue
         self.errors_in_row = 0
+        self.waiting = False                # current track is still downloading
+        self._wait_since = 0.0
+        self._wait_start = 0.0
         self._loading: str | None = None
         self._next_path: str | None = None
         self._fade = 1.0                    # sleep timer fade
@@ -84,9 +89,23 @@ class Player:
 
     def _load_current(self, start: float = 0.0, paused: bool = False) -> bool:
         tried = 0
+        self.waiting = False
         while self.current is not None and tried < len(self.queue):
             item = self.current
             path = self.resolve(item)
+            if path == PENDING:
+                self.audio.stop()
+                self.finished = False
+                self.suspended = False
+                self.waiting = True
+                self._wait_since = self.clock()
+                self._wait_start = start
+                self._loading = None
+                self.position = start
+                self._set_paused(paused)
+                self._next_path = None
+                self.on_change("track")
+                return True
             if path:
                 self.finished = False
                 self.suspended = False
@@ -111,12 +130,37 @@ class Player:
     def _preload_next(self) -> None:
         nxt = self.queue.peek_next()
         path = self.resolve(nxt) if nxt else None
+        if path == PENDING:
+            path = None                     # refresh_next() once it has arrived
         self._next_path = path
         self.audio.set_next(path, nxt.duration if nxt else None)
 
-    def play_items(self, items: list[Item], start: int = 0) -> None:
-        self.queue.replace(items, start)
+    def play_items(self, items: list[Item], start: int = 0, linear: bool = False) -> None:
+        self.queue.replace(items, start, linear)
         self._load_current(0.0, paused=False)
+
+    def retry(self) -> None:
+        """The awaited track has arrived: start it."""
+        if self.waiting:
+            self._load_current(self._wait_start, paused=self.paused)
+
+    def give_up(self) -> None:
+        """The awaited track won't come: go on to the next one."""
+        if not self.waiting:
+            return
+        self.waiting = False
+        if self.queue.advance(auto=False) is None:
+            self._set_paused(True)
+            self.finished = True
+            self.on_change("finished")
+            return
+        self._load_current(0.0, paused=self.paused)
+
+    def refresh_next(self) -> None:
+        """Something upcoming may have arrived: preload it for a gapless change."""
+        if self.current is not None and not self.waiting and not self.finished and not self.suspended:
+            if self._next_path is None:
+                self._preload_next()
 
     def resume(self, autoplay: bool = True) -> None:
         """After boot: continue the saved queue at the saved position."""
@@ -131,6 +175,9 @@ class Player:
         if self.finished:
             self.queue.pos = 0
             self._load_current(0.0, paused=False)
+        elif self.waiting:
+            self._set_paused(not self.paused)
+            self.on_change("pause")
         elif self.suspended:
             self._load_current(self.position, paused=False)
         else:
@@ -158,8 +205,9 @@ class Player:
     def seek_to(self, pos: float) -> None:
         if self.current is None:
             return
-        if self.suspended or self.finished:
+        if self.suspended or self.finished or self.waiting:
             self.position = pos
+            self._wait_start = pos
             return
         self.position = pos
         self.audio.seek(pos)
@@ -236,6 +284,12 @@ class Player:
                 self.on_change("track")
         elif isinstance(ev, AudioEnded):
             if ev.reason == "eof" and self._next_path is None and self._loading is None:
+                if not self.waiting and self.queue.peek_next() is not None:
+                    self.queue.advance(auto=True)       # next one is still downloading: wait for it
+                    self._load_current(0.0, paused=False)
+                    return
+                if self.waiting:
+                    return
                 self._set_paused(True)
                 self.finished = True
                 self.position = 0.0
@@ -251,7 +305,10 @@ class Player:
 
     def tick(self, now: float) -> None:
         self.audio.tick(now)
-        if not self.paused and not self.suspended:
+        if self.waiting and now - self._wait_since >= WAIT_MAX_S:
+            log.warning("gave up waiting for %s", self.current and self.current.ref)
+            self.give_up()
+        if not self.paused and not self.suspended and not self.waiting:
             pos = self.audio.position
             if pos is not None:
                 self.position = pos
@@ -266,7 +323,8 @@ class Player:
             elif left < SLEEP_FADE_S:
                 self._fade = left / SLEEP_FADE_S
         self._apply_volume(now)
-        if (self.paused and not self.suspended and not self.finished and self.cfg.anti_click
+        if (self.paused and not self.suspended and not self.finished and not self.waiting
+                and self.cfg.anti_click
                 and self.paused_since is not None and self.current is not None
                 and now - self.paused_since >= self.cfg.release_after_pause_s):
             self.audio.stop()          # let the DAC go after a long pause

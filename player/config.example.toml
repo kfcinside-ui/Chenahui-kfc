@@ -1,0 +1,32 @@
+# Пример настроек плеера.
+# Настоящий файл лежит на плеере: /data/config/player.toml (на ПК: devdata/config/player.toml).
+# Писать туда только то, что меняешь; всё остальное берётся по умолчанию из pocketplayer/config.py.
+# Этот файл в репозитории, поэтому токена здесь нет и не должно быть.
+
+[yandex]
+# OAuth-токен Яндекс Музыки. Только в /data/config/player.toml, никогда в репозитории.
+token = ""
+quality = "mp3-320"        # лучший MP3 не выше этого битрейта
+cache_share = 0.25         # доля /data под прослушанное (закреплённое не считается)
+min_free_gb = 1.0          # ниже этого закреплённое больше не докачивается («Мало места»)
+prefetch = 4               # сколько треков вперёд держать скачанными
+wifi_idle_off_s = 20.0     # Wi-Fi выключается через столько секунд без работы
+timeout_s = 15.0
+
+[display]
+brightness = 2             # 0, 1, 2
+off_paused_s = 5.0
+off_playing_s = 30.0
+rotate = 0                 # 0..3, если экран стоит вверх ногами
+
+[knob]
+invert = false             # крутилка в другую сторону
+volume_step = 2            # процентов громкости за щелчок
+
+[audio]
+max_boot_volume = 50
+eq = "flat"                # flat, bass, voice, bright
+
+[battery]
+warn_levels = [15, 10]
+shutdown_soc = 5.0

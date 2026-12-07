@@ -29,6 +29,7 @@ class Overlay:
     until: float
     title: str = ""
     sub: str = ""
+    sub2: str = ""
 
 
 class UI:
@@ -68,10 +69,11 @@ class UI:
     # -- overlays ---------------------------------------------------------------------
 
     def toast(self, msg, now: float, sub: str = "", seconds: float = TOAST_S) -> None:
-        """``msg`` is a title, or a (title, sub) pair as menu actions return it."""
+        """``msg`` is a title, or a (title, sub[, sub2]) tuple as menu actions return it."""
+        sub2 = ""
         if isinstance(msg, tuple):
-            msg, sub = msg
-        self.overlay = Overlay("toast", now + seconds, msg, sub)
+            msg, sub, sub2 = (msg + ("",))[:3]
+        self.overlay = Overlay("toast", now + seconds, msg, sub, sub2)
 
     def show(self, kind: str, now: float, seconds: float) -> None:
         self.overlay = Overlay(kind, now + seconds)
@@ -175,7 +177,7 @@ class UI:
             if o.kind == "volume":
                 return A.volume(p.volume, inks)
             if o.kind == "toast":
-                return A.message(o.title, o.sub, inks[0])
+                return A.message(o.title, o.sub, inks[0], o.sub2)
             if o.kind in ("lock", "unlock"):
                 return A.lock_hint(inks, unlocking=o.kind == "unlock")
             if o.kind == "hold":
@@ -200,5 +202,6 @@ class UI:
                 return A.message("Пусто", "Положи музыку в /data/music", T.INK_PAIRS[0][0],
                                  "через «Режим загрузки» и выбери «Пересканировать»")
             return A.message("Тишина", "Нажми «меню» и выбери, что играть", inks[0])
-        info = A.Now(cur.title, cur.artist, p.position, p.duration, p.paused, p.finished)
+        info = A.Now(cur.title, cur.artist, p.position, p.duration, p.paused, p.finished,
+                     waiting="Загружаю…" if p.waiting else "")
         return A.now_playing(info, inks, status)

@@ -22,6 +22,7 @@ class Status:
     charging: bool = False
     locked: bool = False
     sleep_left: float | None = None      # seconds
+    wifi: bool = False                   # a Wi-Fi burst is on
 
 
 @dataclass
@@ -32,6 +33,7 @@ class Now:
     duration: float | None
     paused: bool
     finished: bool = False
+    waiting: str = ""                    # instead of the time: «Загружаю…»
 
 
 # -- small pieces -------------------------------------------------------------------
@@ -55,13 +57,17 @@ def status_right(d: ImageDraw.ImageDraw, y: int, st: Status, color=T.TEXT_DIM) -
     if st.locked:
         P.tiny_lock(d, x - 7, y - 9, color)
         x -= 10
+    if st.wifi:
+        P.tiny_wifi(d, x - 9, y - 8, color)
+        x -= 12
     return x
 
 
 def _time_row(d, now: Now, y: int, room: int) -> None:
     f = T.small(10)
-    if now.finished:
-        d.text((3, y), P.ellipsize("Конец очереди", f, room), font=f, fill=T.TEXT_DIM, anchor="ls")
+    if now.finished or now.waiting:
+        text = now.waiting or "Конец очереди"
+        d.text((3, y), P.ellipsize(text, f, room), font=f, fill=T.TEXT_DIM, anchor="ls")
         return
     dur = P.fmt_time(now.duration) if now.duration else "?"
     text = f"{P.fmt_time(now.position)} из {dur}"
@@ -207,6 +213,30 @@ def hold_progress(word: str, progress: float, ink) -> Image.Image:
                               bleed=0.98, x=2)
     d = ImageDraw.Draw(img)
     d.text((3, 118), "Отпусти для отмены", font=T.small(10), fill=T.TEXT_DIM, anchor="ls")
+    return img
+
+
+def upload(phase: str, ip: str | None, clients: int, left_min: int | None, inks) -> Image.Image:
+    """Upload mode. phase: connecting | ready | nowifi. The address is the thing to read."""
+    img, _ = giant_block("Загрузка", inks, 6, 1.0, max_lines=1, sizes=(24, 22), x=-3)
+    d = ImageDraw.Draw(img)
+    f14, f10 = T.small(14), T.small(10)
+    if phase == "ready" and ip:
+        d.text((3, 64), ip, font=f14, fill=T.TEXT, anchor="ls")
+        d.text((3, 80), "вход: player", font=f10, fill=T.TEXT_DIM, anchor="ls")
+        d.text((3, 93), "папка /data/music", font=f10, fill=T.TEXT_DIM, anchor="ls")
+        if clients:
+            d.text((3, 108), "подключено", font=f10, fill=inks[1], anchor="ls")
+        elif left_min is not None:
+            d.text((3, 108), f"выход через {left_min} мин", font=f10, fill=T.TEXT_DIM, anchor="ls")
+    elif phase == "nowifi":
+        d.text((3, 64), "Нет Wi-Fi", font=f14, fill=T.WARN, anchor="ls")
+        d.text((3, 80), "проверь wifi.conf", font=f10, fill=T.TEXT_DIM, anchor="ls")
+        d.text((3, 93), "в папке /data/config", font=f10, fill=T.TEXT_DIM, anchor="ls")
+    else:
+        d.text((3, 64), "Подключаюсь", font=f14, fill=T.TEXT, anchor="ls")
+        d.text((3, 80), "к Wi-Fi", font=f10, fill=T.TEXT_DIM, anchor="ls")
+    P.icon_text(d, (3, 123), "◀ выйти", f10, T.TEXT_DIM)
     return img
 
 

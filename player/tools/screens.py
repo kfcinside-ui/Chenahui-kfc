@@ -24,6 +24,7 @@ from pocketplayer.config import Config  # noqa: E402
 from pocketplayer.events import Btn  # noqa: E402
 from pocketplayer.hal.headless import make_headless  # noqa: E402
 from pocketplayer.ui import theme as T  # noqa: E402
+from pocketplayer.yandex.fake import FakeYandex  # noqa: E402
 
 DEMO = [
     # artist, album, year, cover colours, tracks (title, seconds)
@@ -74,13 +75,18 @@ def build_library(music: Path) -> None:
 
 
 class Session:
-    def __init__(self, data: Path):
+    def __init__(self, data: Path, yandex: FakeYandex | None = None):
         self.cfg = Config(data_dir=data)
         self.cfg.ensure_dirs()
+        self.cfg.yandex.min_free_gb = 0.01
         self.hal = make_headless(self.cfg)
         self.clock = Clock()
         self.app = App(self.cfg, self.hal, self.clock,
-                       audio_factory=lambda post: FakeAudio(post, self.clock))
+                       audio_factory=lambda post: FakeAudio(post, self.clock),
+                       yandex_client=yandex, wall=lambda: 1.7e9 + self.clock.t)
+        self.svc = self.app.yandex.service if yandex is not None else None
+        if self.svc is not None:
+            self.svc.open()                               # stepped inline, no thread
         self.app.hal.buttons.start(self.app._on_raw_button)
         self.shots: list[tuple[str, Image.Image]] = []
         self.battery(64)
@@ -95,6 +101,9 @@ class Session:
         end = self.clock.t + seconds
         while self.clock.t < end - 1e-9:
             self.clock.t = round(self.clock.t + dt, 6)
+            for _ in range(50 if self.svc is not None else 0):
+                if not self.svc.step(self.clock.t):
+                    break
             self.app.step(0)
             while not self.app.covers.q.empty():          # covers inline, no thread
                 self.app.covers.process(*self.app.covers.q.get_nowait())
@@ -263,6 +272,97 @@ def fast_scroll(out: list) -> None:
         out += s.shots
 
 
+def yandex_screens(out: list) -> None:
+    """Yandex menus, the wave, waiting, no network, upload mode, token trouble."""
+    with tempfile.TemporaryDirectory() as tmp:
+        fake = FakeYandex(named=True)
+        s = Session(Path(tmp), yandex=fake)
+        s.run(0.1)
+        s.press(Btn.MENU)
+        s.goto("Яндекс")
+        s.run(1)
+        s.shot("Яндекс")
+        s.click(-1)
+        s.shot("Яндекс: Мне нравится")
+        s.goto("Плейлисты")
+        s.press(Btn.PLAY, hold=1.0)                   # hold: keep this playlist offline
+        s.shot("держу офлайн")
+        s.run(2)
+        s.goto("В дорогу")
+        s.run(1)
+        s.click(-1)
+        s.shot("треки плейлиста")
+        s.press(Btn.BACK)
+        s.press(Btn.BACK)
+        s.goto("Моя волна")
+        s.run(3)
+        s.svc.burst.state = "online"                   # catch the radio mark mid-burst
+        s.shot("волна: играет")
+        s.svc.burst.state = "off"
+        s.run(40)
+        s.wake()
+        s.press(Btn.PLAY, hold=1.0)
+        s.shot("лайк в Яндексе")
+        s.run(2)
+        s.app.yandex.service.want_playlist(7)          # lists came earlier; tracks stay uncached
+        s.run(1)
+        s.hal.system.connect_ok = False                # the network goes away
+        s.wake()
+        s.root()
+        s.goto("Яндекс", "Плейлисты", "Ночное")
+        s.run(0.3)
+        s.goto("Ариведерчи")
+        s.run(0.3)
+        s.shot("Загружаю…")
+        s.run(21)
+        s.shot("нет сети: не скачан")
+        s.run(2)
+        s.wake()
+        s.root()
+        s.goto("Яндекс", "Моя волна")
+        s.run(0.2)
+        s.shot("волна без сети")
+        s.hal.system.connect_ok = True
+        s.app.yandex.store.set_meta("low_space", 1)
+        s.wake()
+        s.root()
+        s.goto("Настройки", "О плеере")
+        s.shot("О плеере: мало места")
+        s.root()
+        s.goto("Режим загрузки")
+        s.run(0.2)
+        s.hal.system.connect_ok = False
+        s.shot("загрузка: подключаюсь")
+        s.hal.system.connect_ok = True
+        s.run(3)
+        s.shot("загрузка: адрес")
+        s.hal.system.clients = 1
+        s.run(3)
+        s.shot("загрузка: копирую")
+        s.hal.system.clients = 0
+        s.hal.system.connect_ok = False
+        s.app.upload.ip = None
+        s.run(31)
+        s.shot("загрузка: нет Wi-Fi")
+        s.wake()
+        s.press(Btn.BACK)
+        s.hal.system.connect_ok = True
+        fake.mode = "token"
+        s.svc.burst.state = "off"
+        s.svc.burst.retry_at = 0
+        s.app.yandex.service.want_meta(force=True)
+        s.run(2)
+        s.shot("токен не подходит")
+        out += s.shots
+    with tempfile.TemporaryDirectory() as tmp:
+        s = Session(Path(tmp))
+        s.run(0.1)
+        s.press(Btn.MENU)
+        s.goto("Яндекс")
+        s.shot("нет токена")
+        out += s.shots
+
+
 def _sk(n):
     from pocketplayer.library.db import sort_key
     return sort_key(n)
@@ -290,6 +390,7 @@ def main(out: Path) -> None:
         s.app.stop()
     power_screens(shots)
     fast_scroll(shots)
+    yandex_screens(shots)
     for i, (name, img) in enumerate(shots):
         img.resize((512, 512), Image.NEAREST).save(out / f"{i:02d}.png")
     sheet(shots).save(out / "sheet.png")

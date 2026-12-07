@@ -310,6 +310,17 @@ def tiny_lock(d: ImageDraw.ImageDraw, x: int, y: int, color) -> None:
     d.rectangle((x, y + 4, x + 6, y + 9), fill=color)
 
 
+_WIFI = (".#######.", "#.......#", "..#####..", ".#.....#.", "...###...", "....#....", "....#....")
+
+
+def tiny_wifi(d: ImageDraw.ImageDraw, x: int, y: int, color) -> None:
+    """9x7 pixel Wi-Fi fan for the status row, drawn per pixel to stay crisp."""
+    for j, row in enumerate(_WIFI):
+        for i, c in enumerate(row):
+            if c == "#":
+                d.point((x + i, y + j), fill=color)
+
+
 def padlock(d: ImageDraw.ImageDraw, x: int, y: int, s: int, body, shackle=None, keyhole=(0, 0, 0)) -> None:
     """Geometric padlock, s = body width."""
     shackle = shackle or body

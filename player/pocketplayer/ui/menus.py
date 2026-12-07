@@ -60,7 +60,7 @@ class Menus:
 
     def _play(self, items, i: int):
         def go():
-            self.app.player.play_items(items, i)
+            self.app.play(items, i)
             self.app.ui.close_menu()
         return go
 
@@ -98,6 +98,7 @@ class Menus:
             ]
             out += a.extra_root_entries()
             out += [Entry("Настройки", open=self.settings),
+                    *a.late_root_entries(),
                     Entry("Выключить", "или держи «меню» 3 с", act=a.request_shutdown)]
             return out
         return Node("Меню", load, dynamic=True)
@@ -199,7 +200,8 @@ class Menus:
             except OSError:
                 free_s = "место неизвестно"
             n = a.library.count()
-            return [Entry(plural(n, "трек", "трека", "треков"), "в медиатеке"),
+            return [*a.extra_about_entries(),
+                    Entry(plural(n, "трек", "трека", "треков"), "в медиатеке"),
                     Entry(free_s, str(a.cfg.data_dir)),
                     Entry(f"Версия {__version__}", "pocketplayer")]
         return Node("О плеере", load, dynamic=True)

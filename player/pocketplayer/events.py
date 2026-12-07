@@ -131,3 +131,34 @@ class ScanDone:
     total: int = 0
     error: str = ""
     manual: bool = False
+
+
+# Yandex and the network ------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class NetState:
+    online: bool
+
+
+@dataclass(frozen=True)
+class DownloadReady:
+    track_id: str
+    ok: bool
+
+
+@dataclass(frozen=True)
+class WaveTracks:
+    session_id: str = ""
+    batch_id: str = ""
+    tracks: tuple = ()           # YTrack, in play order
+    ok: bool = True
+
+
+@dataclass(frozen=True)
+class YandexData:
+    what: str                    # meta | playlist | pinned
+
+
+@dataclass(frozen=True)
+class YandexError:
+    kind: str                    # token

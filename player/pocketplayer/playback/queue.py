@@ -26,22 +26,42 @@ class Queue:
         self.pos = 0
         self.shuffle = False
         self.repeat = "off"
+        self.linear = False       # a radio-like stream (the wave): no shuffle, no repeat
         self.rng = rng or random.Random()
 
     # -- building -------------------------------------------------------------
 
-    def replace(self, items: list[Item], start: int = 0) -> Item | None:
+    def replace(self, items: list[Item], start: int = 0, linear: bool = False) -> Item | None:
         self.items = list(items)
+        self.linear = linear
         if not self.items:
             self.order, self.pos = [], 0
             return None
         start = max(0, min(start, len(self.items) - 1))
         self.order = list(range(len(self.items)))
-        if self.shuffle:
+        if self.shuffle and not linear:
             self._shuffle_keep(start)
         else:
             self.pos = start
         return self.current()
+
+    def extend(self, items: list[Item]) -> None:
+        """Append at the end of the play order (the wave grows this way)."""
+        n = len(self.items)
+        self.items.extend(items)
+        self.order.extend(range(n, n + len(items)))
+
+    def drop_upcoming(self) -> None:
+        """Forget everything after the current track (linear queues only)."""
+        if not self.linear or not self.items:
+            return
+        keep = self.order[: self.pos + 1]
+        self.items = [self.items[i] for i in keep]
+        self.order = list(range(len(self.items)))
+
+    def upcoming(self) -> list[Item]:
+        """Tracks after the current one, in play order (no wrap-around)."""
+        return [self.items[i] for i in self.order[self.pos + 1:]]
 
     def _shuffle_keep(self, first: int) -> None:
         rest = [i for i in range(len(self.items)) if i != first]
@@ -53,7 +73,7 @@ class Queue:
         if on == self.shuffle:
             return
         self.shuffle = on
-        if not self.items:
+        if not self.items or self.linear:
             return
         cur = self.order[self.pos]
         if on:
@@ -76,11 +96,12 @@ class Queue:
     def _next_pos(self, auto: bool) -> int | None:
         if not self.items:
             return None
-        if auto and self.repeat == "one":
+        repeat = "off" if self.linear else self.repeat
+        if auto and repeat == "one":
             return self.pos
         if self.pos + 1 < len(self.order):
             return self.pos + 1
-        if self.repeat in ("all", "one"):
+        if repeat in ("all", "one"):
             return 0
         return None
 
@@ -102,7 +123,7 @@ class Queue:
             return None
         if self.pos > 0:
             self.pos -= 1
-        elif self.repeat in ("all", "one"):
+        elif self.repeat in ("all", "one") and not self.linear:
             self.pos = len(self.order) - 1
         return self.current()
 
@@ -113,7 +134,7 @@ class Queue:
 
     def to_dict(self) -> dict:
         return {"items": [asdict(i) for i in self.items], "order": self.order, "pos": self.pos,
-                "shuffle": self.shuffle, "repeat": self.repeat}
+                "shuffle": self.shuffle, "repeat": self.repeat, "linear": self.linear}
 
     @classmethod
     def from_dict(cls, d: dict, rng: random.Random | None = None) -> "Queue":
@@ -124,6 +145,7 @@ class Queue:
             q.pos = int(d.get("pos", 0))
             q.shuffle = bool(d.get("shuffle", False))
             q.repeat = d.get("repeat", "off") if d.get("repeat") in REPEAT_MODES else "off"
+            q.linear = bool(d.get("linear", False))
             if sorted(q.order) != list(range(len(q.items))) or not 0 <= q.pos < max(1, len(q.order)):
                 q.order = list(range(len(q.items)))
                 q.pos = 0

@@ -17,7 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 # On the Pi most of these come from apt (see install.sh); listed for completeness.
 pi = ["gpiozero", "lgpio", "smbus2", "spidev"]
-yandex = ["yandex-music"]
+yandex = ["yandex-music>=3.2"]
 dev = ["luma.emulator", "pygame", "pytest"]
 
 [tool.setuptools.packages.find]

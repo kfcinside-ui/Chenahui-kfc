@@ -88,3 +88,21 @@ def test_empty_queue():
     q = Queue()
     assert q.replace([]) is None
     assert q.current() is None and q.advance() is None and q.back() is None and q.peek_next() is None
+
+
+def test_linear_queue_ignores_shuffle_and_repeat_and_grows():
+    q = Queue()
+    q.shuffle, q.repeat = True, "all"
+    its = [Item("yandex", str(i), f"T{i}", "A", "") for i in range(3)]
+    q.replace(its, 0, linear=True)
+    assert [i.ref for i in q.upcoming()] == ["1", "2"]
+    q.advance()
+    q.advance()
+    assert q.peek_next() is None                  # no wrap-around in a stream
+    q.extend([Item("yandex", "9", "T9", "A", "")])
+    assert q.advance().ref == "9"
+    q.pos = 1
+    q.drop_upcoming()
+    assert [i.ref for i in q.items] == ["0", "1"] and q.current().ref == "1"
+    d = Queue.from_dict(q.to_dict())
+    assert d.linear and d.current().ref == "1"
