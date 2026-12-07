@@ -1,12 +1,7 @@
-"""Boot splash shown before heavy imports. Placeholder until the design is chosen."""
+"""Boot splash shown before the heavy imports (mpv, library)."""
 
 from __future__ import annotations
 
-from PIL import Image, ImageDraw
+from .screens.afisha import splash
 
-
-def splash() -> Image.Image:
-    img = Image.new("RGB", (128, 128), (0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rectangle((60, 60, 67, 67), fill=(255, 176, 0))
-    return img
+__all__ = ["splash"]

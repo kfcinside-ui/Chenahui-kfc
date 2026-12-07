@@ -1,0 +1,276 @@
+"""Drive the real app headless through a scripted session and save its screens.
+
+    python tools/screens.py OUT_DIR          (needs ffmpeg for the demo library)
+
+Builds a small tagged demo library with folder covers, then presses buttons
+and turns the knob like a person would, saving what the panel shows. Output:
+one PNG per screen (x4) and sheet.png with all of them.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from pocketplayer.app import App  # noqa: E402
+from pocketplayer.audio.fake import FakeAudio  # noqa: E402
+from pocketplayer.config import Config  # noqa: E402
+from pocketplayer.events import Btn  # noqa: E402
+from pocketplayer.hal.headless import make_headless  # noqa: E402
+from pocketplayer.ui import theme as T  # noqa: E402
+
+DEMO = [
+    # artist, album, year, cover colours, tracks (title, seconds)
+    ("Кино", "Группа крови", 1988, ((180, 20, 30), (230, 200, 40)),
+     [("Группа крови", 286), ("Закрой за мной дверь, я ухожу", 255), ("Война", 233)]),
+    ("Земфира", "Земфира", 1999, ((30, 60, 160), (240, 120, 160)),
+     [("Ариведерчи", 230), ("Синоптик", 214)]),
+    ("Massive Attack", "Mezzanine", 1998, ((20, 20, 20), (200, 200, 200)),
+     [("Angel", 379), ("Teardrop", 330)]),
+    ("Molchat Doma", "Этажи", 2018, ((40, 160, 120), (250, 240, 220)),
+     [("Судно (Борис Рыжий)", 140), ("Танцевать", 225)]),
+]
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def make_cover(path: Path, a, b) -> None:
+    img = Image.new("RGB", (300, 300), a)
+    d = ImageDraw.Draw(img)
+    d.ellipse((60, 60, 260, 260), fill=b)
+    d.rectangle((0, 220, 300, 300), fill=(15, 15, 15))
+    img.save(path, quality=85)
+
+
+def make_track(path: Path, seconds: int, **tags) -> None:
+    meta = []
+    for k, v in tags.items():
+        meta += ["-metadata", f"{k}={v}"]
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    "anullsrc=r=8000:cl=mono", "-t", str(seconds), "-c:a", "flac", *meta, str(path)],
+                   check=True)
+
+
+def build_library(music: Path) -> None:
+    for artist, album, year, cover, tracks in DEMO:
+        d = music / artist / album
+        d.mkdir(parents=True, exist_ok=True)
+        make_cover(d / "cover.jpg", *cover)
+        for i, (title, secs) in enumerate(tracks, 1):
+            make_track(d / f"{i:02d} {title}.flac", secs, title=title, artist=artist,
+                       album=album, date=year, track=i)
+
+
+class Session:
+    def __init__(self, data: Path):
+        self.cfg = Config(data_dir=data)
+        self.cfg.ensure_dirs()
+        self.hal = make_headless(self.cfg)
+        self.clock = Clock()
+        self.app = App(self.cfg, self.hal, self.clock,
+                       audio_factory=lambda post: FakeAudio(post, self.clock))
+        self.app.hal.buttons.start(self.app._on_raw_button)
+        self.shots: list[tuple[str, Image.Image]] = []
+        self.battery(64)
+
+    def battery(self, soc, crate=-4.0):
+        self.hal.gauge.set(soc, crate)
+        self.app._next_battery = 0
+
+    def run(self, seconds, dt=0.02):
+        end = self.clock.t + seconds
+        while self.clock.t < end - 1e-9:
+            self.clock.t = round(self.clock.t + dt, 6)
+            self.app.step(0)
+            while not self.app.covers.q.empty():          # covers inline, no thread
+                self.app.covers.process(*self.app.covers.q.get_nowait())
+
+    def press(self, b, hold=0.08):
+        self.hal.buttons.set(b, True)
+        self.run(hold)
+        self.hal.buttons.set(b, False)
+        self.run(0.08)
+
+    def turn(self, clicks):
+        self.app.knob.step()
+        self.hal.knob.turn(clicks)
+        self.app.knob.step()
+        self.run(0.06)
+
+    def click(self, clicks):
+        """Turn one detent at a time, slowly (no acceleration)."""
+        for _ in range(abs(clicks)):
+            self.turn(1 if clicks > 0 else -1)
+            self.run(0.25)
+
+    def wake(self):
+        self.app.screen.force_on(self.clock())
+        self.app._wake()
+
+    def root(self):
+        if not self.app.ui.in_menu:
+            self.press(Btn.MENU)
+        while len(self.app.ui.stack) > 1:
+            self.press(Btn.BACK)
+
+    def goto(self, *labels):
+        if not self.app.ui.in_menu:
+            self.press(Btn.MENU)
+        for label in labels:
+            view = self.app.ui.stack[-1]
+            names = [e.label for e in view.node.entries()]
+            steps = names.index(label) - view.index
+            if steps:
+                self.click(-steps)
+            self.press(Btn.NEXT)
+
+    def shot(self, name):
+        self.wake()
+        self.app.dirty = True
+        self.app._last_render = -1e9
+        self.app.step(0)
+        self.shots.append((name, self.hal.display.image.copy()))
+
+
+def scenario(s: Session) -> None:
+    app = s.app
+    s.run(0.1)
+    s.shot("пустая медиатека")
+    build_library(s.cfg.music_dir)
+    app.rescan(manual=True)
+    app.scanner.join(30)
+    s.run(0.1)
+    s.shot("пересканировано")
+    s.run(2)
+    s.press(Btn.MENU)
+    s.shot("меню")
+    s.goto("Исполнители")
+    s.shot("исполнители")
+    s.goto("Кино")
+    s.shot("исполнитель")
+    s.goto("Группа крови")
+    s.click(-1)
+    s.shot("альбом")
+    s.press(Btn.NEXT)
+    s.run(28)
+    s.shot("играет: 0:28")
+    s.wake()
+    s.turn(4)
+    s.shot("громкость")
+    s.run(2)
+    s.run(60)
+    s.wake()
+    s.press(Btn.PLAY)
+    s.shot("пауза")
+    s.press(Btn.PLAY)
+    s.press(Btn.PLAY, hold=1.0)
+    s.shot("лайк")
+    s.run(2)
+    s.wake()
+    s.press(Btn.NEXT)
+    s.run(150)
+    s.battery(12, -6)
+    s.run(2.2)
+    s.shot("батарея 12 %")
+    s.battery(64, 30)
+    s.run(2.2)
+    s.wake()
+    s.root()
+    s.goto("Настройки", "Таймер сна")
+    s.click(-1)
+    s.click(1)
+    s.shot("настройки: таймер сна")
+    s.press(Btn.MENU)
+    s.run(20)
+    s.shot("сон и зарядка")
+    s.wake()
+    s.hal.buttons.set(Btn.BACK, True)
+    s.hal.buttons.set(Btn.NEXT, True)
+    s.run(2.2)
+    s.hal.buttons.set(Btn.BACK, False)
+    s.hal.buttons.set(Btn.NEXT, False)
+    s.run(0.1)
+    s.shot("заблокировано")
+    s.run(3)
+    s.shot("с замком")
+    s.hal.buttons.set(Btn.MENU, True)
+    s.run(1.7)
+    s.shot("держи «меню»")
+    s.run(1.5)
+    s.hal.buttons.set(Btn.MENU, False)
+    s.run(0.05)
+    s.shots.append(("выключаюсь", app.render(s.clock())))
+    s.run(1)
+    s.shots.append(("можно сдвигать", s.hal.display.image.copy()))
+
+
+def fast_scroll(out: list) -> None:
+    """A long list scrolled fast shows the big letter."""
+    with tempfile.TemporaryDirectory() as tmp:
+        s = Session(Path(tmp))
+        names = ["Аквариум", "Алиса", "Би-2", "Бумбокс", "Валентин Стрыкало", "Високосный год",
+                 "Гражданская оборона", "Дельфин", "ДДТ", "Звери", "Земфира", "Кино", "Король и Шут",
+                 "Ленинград", "Мумий Тролль", "Наутилус Помпилиус", "Ночные снайперы", "Пикник",
+                 "Сплин", "Чайф"] + [f"Группа {i}" for i in range(30)]
+        with s.app.con:
+            for i, n in enumerate(names):
+                s.app.con.execute(
+                    "INSERT INTO tracks(path, folder, mtime, size, title, artist, album, group_artist,"
+                    " artist_sort, album_sort, title_sort, seen) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)",
+                    (f"{n}/{i}.flac", n, 0, 0, "x", n, "A", n, _sk(n), "a", "x"))
+        s.press(Btn.MENU)
+        s.goto("Исполнители")
+        s.app.ui.accel.apply(-1, s.clock())
+        for _ in range(4):
+            s.clock.t += 0.02
+            s.turn(-2)
+        s.shot("быстрая прокрутка")
+        out += s.shots
+
+
+def _sk(n):
+    from pocketplayer.library.db import sort_key
+    return sort_key(n)
+
+
+def sheet(shots, cols=5, scale=2) -> Image.Image:
+    cw, ch = 128 * scale + 16, 128 * scale + 34
+    rows = (len(shots) + cols - 1) // cols
+    img = Image.new("RGB", (cols * cw + 16, rows * ch + 16), (58, 58, 58))
+    d = ImageDraw.Draw(img)
+    f = T.small(13)
+    for i, (name, shot) in enumerate(shots):
+        x, y = 16 + (i % cols) * cw, 16 + (i // cols) * ch
+        img.paste(shot.resize((128 * scale, 128 * scale), Image.NEAREST), (x, y))
+        d.text((x, y + 128 * scale + 18), name, font=f, fill=(225, 225, 225), anchor="ls")
+    return img
+
+
+def main(out: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        s = Session(Path(tmp))
+        scenario(s)
+        shots = s.shots
+        s.app.stop()
+    fast_scroll(shots)
+    for i, (name, img) in enumerate(shots):
+        img.resize((512, 512), Image.NEAREST).save(out / f"{i:02d}.png")
+    sheet(shots).save(out / "sheet.png")
+    print(f"{len(shots)} screens -> {out}")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1] if len(sys.argv) > 1 else "screens"))

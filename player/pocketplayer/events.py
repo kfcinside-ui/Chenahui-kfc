@@ -96,3 +96,38 @@ class LowBatteryPin:
 @dataclass(frozen=True)
 class Quit:
     reason: str = ""
+
+
+# Audio ----------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class AudioStarted:
+    path: str
+
+
+@dataclass(frozen=True)
+class AudioEnded:
+    reason: str          # 'eof' | 'stop' | 'error' | 'quit' | 'redirect'
+
+
+@dataclass(frozen=True)
+class AudioError:
+    message: str
+
+
+# Background workers ------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class InksReady:
+    album_key: str
+    inks: tuple | None       # None: cover missing or colourless
+
+
+@dataclass(frozen=True)
+class ScanDone:
+    added: int = 0
+    updated: int = 0
+    removed: int = 0
+    total: int = 0
+    error: str = ""
+    manual: bool = False

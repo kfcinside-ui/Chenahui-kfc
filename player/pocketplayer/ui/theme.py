@@ -25,12 +25,14 @@ INK_PAIRS = [
 
 
 @lru_cache(maxsize=64)
-def font(name: str, size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(FONTS / f"{name}.ttf"), size)
+def font(name: str, size: int, basic: bool = False) -> ImageFont.FreeTypeFont:
+    engine = ImageFont.Layout.BASIC if basic else None
+    return ImageFont.truetype(str(FONTS / f"{name}.ttf"), size, layout_engine=engine)
 
 
 def small(size: int = 11) -> ImageFont.FreeTypeFont:
-    return font("Golos-600", size)
+    # BASIC layout: with raqm, hinted digits at 10-11 px get uneven gaps ("0:3 4")
+    return font("Golos-600", size, basic=True)
 
 
 def inks_for(key: str) -> tuple:

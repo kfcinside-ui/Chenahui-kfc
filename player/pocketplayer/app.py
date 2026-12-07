@@ -1,7 +1,7 @@
 """Main loop: one queue, one thread doing all state changes and drawing.
 
-Stage 1 only wires input and a diagnostic screen; later stages plug the
-player controller and real screens into ``handle`` / ``render``.
+Hardware threads, mpv callbacks and background workers only post events.
+Input path: raw edges -> ButtonMachine gestures -> wake/lock filters -> UI.
 """
 
 from __future__ import annotations
@@ -10,35 +10,81 @@ import logging
 import queue
 import time
 
-from PIL import Image, ImageDraw, ImageFont
-
 from . import sdnotify
-from .events import BatteryUpdate, KnobStatus, KnobTurn, Quit, RawButton
+from .events import (AudioEnded, AudioError, AudioStarted, BatteryUpdate, Btn, ComboLock, HoldEnd,
+                     HoldStart, InksReady, KnobStatus, KnobTurn, LongHold, Press, Quit, RawButton,
+                     ScanDone)
 from .input.buttons import ButtonMachine
 from .input.poller import KnobPoller
+from .library import db
+from .library.browse import Library
+from .library.workers import CoverWorker, ScanWorker
+from .playback.controller import Player
+from .state import StateStore
+from .ui import poster as P
+from .ui import theme as T
+from .ui.burnin import PixelShift
+from .ui.screen_power import ScreenPower
+from .ui.menus import LIKED, UNLIKED
+from .ui.screens import afisha as A
+from .ui.ui import LOCK_S, UI
 
 log = logging.getLogger(__name__)
 
+SAVE_EVERY_S = 30.0
+SHUTDOWN_FADE_S = 0.4
+AUDIO_EVENTS = (AudioStarted, AudioEnded, AudioError)
+
 
 class App:
-    def __init__(self, cfg, hal, clock=time.monotonic):
+    def __init__(self, cfg, hal, clock=time.monotonic, audio_factory=None, cover_finder=None):
         self.cfg = cfg
         self.hal = hal
         self.clock = clock
         self.q: queue.Queue = queue.Queue()
         self.buttons = ButtonMachine(cfg.buttons)
         self.knob = KnobPoller(hal.knob, cfg.knob, self.post, clock)
+
+        self.db_path = cfg.state_dir / "library.db"
+        self.con = db.connect(self.db_path)
+        self.library = Library(self.con)
+        self.scanner = ScanWorker(self.db_path, cfg.music_dir, self.post)
+        self.covers = CoverWorker(self.post, cover_finder) if cover_finder else CoverWorker(self.post)
+
+        if audio_factory is None:
+            from .audio.mpv_backend import make_audio
+            audio = make_audio(self.post, cfg.audio, clock)
+        else:
+            audio = audio_factory(self.post)
+        self.audio = audio
+        self.player = Player(cfg.audio, audio, self._resolve, clock,
+                             volume_step=cfg.knob.volume_step, on_change=self._on_player_change)
+        self.state = StateStore(cfg.state_dir / "state.json")
+
+        d = cfg.display
+        self.screen = ScreenPower(d.off_paused_s, d.off_playing_s)
+        self.shift = PixelShift(d.shift_px, d.shift_period_s)
+        self.ui = UI(self)
+
         self.running = False
+        self.halted = False              # powered off (on a PC: waiting for the window to close)
         self.dirty = True
-        self._last_render = 0.0
+        self.locked = False
+        self.brightness = d.brightness
+        self.sleep_choice: int | None = None
+        self.battery = None
+        self.magnet = True
+        self.scanning = False
+        self.swallow: set[Btn] = set()   # buttons whose press only woke the screen
+        self._inks: dict[str, tuple] = {}
+        self._shown_second = -1
+        self._last_render = -1e9
+        self._last_saved: dict | None = None
+        self._next_save = 0.0
+        self._shutdown_at: float | None = None
         self._wd_interval = sdnotify.watchdog_interval()
         self._next_wd = 0.0
         self._next_battery = 0.0
-        # diagnostic state (stage 1)
-        self.log_lines: list[str] = []
-        self.knob_total = 0
-        self.battery = None
-        self.magnet = True
 
     # -- plumbing -----------------------------------------------------------
 
@@ -48,15 +94,34 @@ class App:
     def _on_raw_button(self, button, pressed) -> None:
         self.post(RawButton(button, pressed, self.clock()))
 
+    def boot(self) -> None:
+        """Restore the saved state and start playing; then look for new files."""
+        data = self.state.load()
+        try:
+            self.player.restore(data.get("player") or {}, self.cfg.audio.max_boot_volume)
+        except (ValueError, TypeError, KeyError) as e:
+            log.warning("saved queue unusable: %s", e)
+        self.set_brightness(int(data.get("brightness", self.brightness)) % 3, save=False)
+        self.player.resume(autoplay=True)
+        self._last_saved = self._snapshot()
+        self.rescan(manual=False)
+
     def start(self) -> None:
         self.running = True
         self.hal.buttons.start(self._on_raw_button)
         self.knob.start()
+        self.covers.start()
+        self.boot()
         sdnotify.notify("READY=1")
 
     def stop(self) -> None:
         self.running = False
         self.knob.stop()
+        self.covers.stop()
+        self.scanner.stop()
+        if not self.halted:
+            self.save(force=True)
+        self.audio.close()
 
     def step(self, max_wait: float) -> None:
         """Process whatever is queued (waiting at most max_wait), then timers and drawing."""
@@ -73,19 +138,24 @@ class App:
         now = self.clock()
         for ev in events:
             if isinstance(ev, RawButton):
+                if ev.pressed:
+                    self._raw_down(ev.button, now)
                 for g in self.buttons.on_raw(ev.button, ev.pressed, ev.t):
-                    self.handle(g, now)
+                    self.gesture(g, now)
             else:
                 self.handle(ev, now)
         for g in self.buttons.tick(now):
-            self.handle(g, now)
+            self.gesture(g, now)
+        self.swallow = {b for b in self.swallow if self.buttons.is_down(b) or self.buttons.is_raw(b)}
         self.timers(now)
         self._maybe_render(now)
 
     def wait_time(self) -> float:
         if self.hal.frame_interval:
             return self.hal.frame_interval
-        return 0.01 if self.buttons.busy() else 0.25
+        if self.buttons.busy() or self._shutdown_at is not None:
+            return 0.01
+        return 0.25
 
     def run(self) -> None:
         self.start()
@@ -95,59 +165,285 @@ class App:
         finally:
             self.stop()
 
-    def timers(self, now: float) -> None:
-        if self._wd_interval and now >= self._next_wd:
-            sdnotify.notify("WATCHDOG=1")
-            self._next_wd = now + self._wd_interval
-        if now >= self._next_battery:
-            self._next_battery = now + (2.0 if self.hal.kind != "pi" else self.cfg.battery.poll_s)
-            self.post(BatteryUpdate(self.hal.gauge.read(), now))
+    # -- input ------------------------------------------------------------------
 
-    def _maybe_render(self, now: float) -> None:
-        if not self.dirty or now - self._last_render < 1 / self.cfg.display.max_fps:
+    def _raw_down(self, button: Btn, now: float) -> None:
+        if self.halted:
             return
-        self.dirty = False
-        self._last_render = now
-        self.hal.display.show(self.render(now))
+        if self.screen.input(now):
+            self._wake()
+            if button != Btn.PLAY:       # ▶‖ acts even on a dark screen
+                self.swallow.add(button)
 
-    # -- stage 1 behaviour: diagnostics ------------------------------------
+    def _wake(self) -> None:
+        self.hal.display.wake()
+        self.dirty = True
+
+    def gesture(self, g, now: float) -> None:
+        if self.halted or self._shutdown_at is not None:
+            return
+        b = getattr(g, "button", None)
+        # Shutdown and the lock combo always work, asleep or locked.
+        if b == Btn.MENU and isinstance(g, (HoldStart, HoldEnd, LongHold)):
+            self._menu_hold(g, now)
+            return
+        if isinstance(g, ComboLock):
+            self._toggle_lock(now)
+            return
+        if b in self.swallow:
+            return
+        if self.locked:
+            if isinstance(g, (Press, HoldStart)):
+                self.ui.show("lock", now, LOCK_S)
+                self.dirty = True
+            return
+        self.ui.gesture(g, now)
+        self.dirty = True
+
+    def _menu_hold(self, g, now: float) -> None:
+        if isinstance(g, HoldStart):
+            self.ui.overlay = None
+            self.ui.show("hold", now, 1e9)
+            self.ui.overlay.title = "Выключить"
+        elif isinstance(g, LongHold):
+            self.request_shutdown()
+        elif isinstance(g, HoldEnd) and self.ui.overlay and self.ui.overlay.kind == "hold":
+            self.ui.overlay = None
+        self.dirty = True
+
+    def _toggle_lock(self, now: float) -> None:
+        self.screen.input(now)
+        self.locked = not self.locked
+        if self.locked:
+            self.ui.close_menu()
+        self.ui.show("lock" if self.locked else "unlock", now, LOCK_S if self.locked else 1.0)
+        self.dirty = True
+
+    def hold_progress(self, now: float) -> float:
+        return self.buttons.hold_progress(Btn.MENU, now)
+
+    # -- events ----------------------------------------------------------------------
 
     def handle(self, ev, now: float) -> None:
         if isinstance(ev, Quit):
             self.running = False
+        elif self.halted:
             return
-        if isinstance(ev, BatteryUpdate):
+        elif isinstance(ev, AUDIO_EVENTS):
+            self.player.on_audio_event(ev)
+        elif isinstance(ev, KnobTurn):
+            self._knob(ev.clicks, now)
+        elif isinstance(ev, KnobStatus):
+            if self.magnet and not ev.ok:
+                self.screen.force_on(now)
+                self._wake()
+                self.ui.toast("Нет магнита", now, "крутилка не работает, проверь магнит", 3.0)
+            self.magnet = ev.ok
+            self.dirty = True
+        elif isinstance(ev, BatteryUpdate):
             if ev.reading != self.battery:
                 self.battery = ev.reading
                 self.dirty = True
+        elif isinstance(ev, InksReady):
+            self.library.set_inks(ev.album_key, ev.inks)
+            self._inks.pop(ev.album_key, None)
+            self.dirty = True
+        elif isinstance(ev, ScanDone):
+            self._scan_done(ev, now)
+
+    def _knob(self, clicks: int, now: float) -> None:
+        if self._shutdown_at is not None:
             return
-        if isinstance(ev, KnobTurn):
-            self.knob_total += ev.clicks
-        elif isinstance(ev, KnobStatus):
-            self.magnet = ev.ok
-        self.log_lines = (self.log_lines + [_short(ev)])[-6:]
+        if self.locked or not self.screen.on:
+            self.player.change_volume(clicks)          # works blind and while locked
+            if self.screen.on:
+                self.screen.input(now)
+                if not (self.ui.overlay and self.ui.overlay.kind == "hold"):
+                    self.ui.show("volume", now, 1.5)
+                self.dirty = True
+            return
+        self.screen.input(now)
+        if self.ui.overlay and self.ui.overlay.kind == "hold":
+            self.player.change_volume(clicks)
+            return
+        self.ui.knob(clicks, now, True)
         self.dirty = True
 
-    def render(self, now: float) -> Image.Image:
-        img = Image.new("RGB", (128, 128), (8, 8, 10))
-        d = ImageDraw.Draw(img)
-        font = ImageFont.load_default()
-        d.text((4, 3), "DIAG / stage 1", fill=(255, 176, 0), font=font)
+    def _scan_done(self, ev: ScanDone, now: float) -> None:
+        self.scanning = False
+        self.ui.invalidate()
+        self.dirty = True
+        if ev.error:
+            log.error("scan failed: %s", ev.error)
+            if ev.manual:
+                self.ui.toast("Не вышло", now, "медиатеку не удалось прочитать")
+            return
+        log.info("scan: %d files, +%d ~%d -%d", ev.total, ev.added, ev.updated, ev.removed)
+        if ev.manual:
+            if ev.added or ev.removed:
+                parts = [f"+{ev.added}" if ev.added else "", f"−{ev.removed}" if ev.removed else ""]
+                self.ui.toast("Готово", now, " ".join(p for p in parts if p) + " треков")
+            else:
+                self.ui.toast("Готово", now, "новых файлов нет")
+
+    def _on_player_change(self, what: str) -> None:
+        self.dirty = True
+        if what == "track":
+            self._request_inks()
+            self.save()
+        elif what in ("pause", "finished"):
+            self.save()
+        elif what == "sleep":
+            self.sleep_choice = None
+            self.save()
+        elif what == "error":
+            log.warning("audio error on %s", self.player.current and self.player.current.ref)
+
+    # -- actions used by menus and UI ------------------------------------------------
+
+    def _resolve(self, item) -> str | None:
+        if item.kind == "local":
+            p = self.cfg.music_dir / item.ref
+            return str(p) if p.is_file() else None
+        return None
+
+    def like_current(self):
+        cur = self.player.current
+        if cur is None or cur.kind != "local":
+            return None
+        on = self.library.toggle_favorite(cur.ref)
+        return LIKED if on else UNLIKED
+
+    def rescan(self, manual: bool = True) -> str | None:
+        if not self.scanner.start(manual):
+            return "Уже ищу" if manual else None
+        self.scanning = True
+        return "Ищу новые файлы" if manual else None
+
+    def set_brightness(self, level: int, save: bool = True) -> None:
+        self.brightness = level
+        self.hal.display.set_brightness(level)
+        if save:
+            self.save()
+
+    def request_shutdown(self) -> None:
+        if self._shutdown_at is not None or self.halted:
+            return
+        log.warning("shutdown requested")
+        self.ui.overlay = None
+        self.screen.force_on(self.clock())
+        self._wake()
+        if self.player.playing:
+            self.player.audio.set_volume(0)            # mpv ramps over its buffer; no click
+        self._shutdown_at = self.clock() + SHUTDOWN_FADE_S
+        self.dirty = True
+
+    def _do_shutdown(self) -> None:
+        self.save(force=True)
+        self.audio.stop()
+        self.hal.display.show(A.shutting_down())
+        self.hal.display.persist()
+        self.halted = True
+        self._shutdown_at = None
+        if not self.hal.system.poweroff() or self.hal.kind != "pi":
+            # PC: nothing really powers off, so show the final screen ourselves.
+            self.hal.display.show(A.safe_to_switch_off())
+
+    def extra_root_entries(self) -> list:
+        return []
+
+    def extra_settings_entries(self) -> list:
+        return []
+
+    # -- inks -------------------------------------------------------------------------
+
+    def _album_key(self, item) -> str:
+        return item.album_key or item.ref
+
+    def current_inks(self) -> tuple:
+        cur = self.player.current
+        if cur is None:
+            return T.INK_PAIRS[0]
+        key = self._album_key(cur)
+        inks = self._inks.get(key)
+        if inks is None:
+            stored = self.library.get_inks(key)
+            inks = stored if stored else T.inks_for(key)
+            self._inks[key] = inks
+        return inks
+
+    def _request_inks(self) -> None:
+        for item in (self.player.current, self.player.queue.peek_next()):
+            if item is None or item.kind != "local":
+                continue
+            key = self._album_key(item)
+            if self.library.get_inks(key) is None:
+                self.covers.request(key, self.cfg.music_dir / item.ref)
+
+    # -- state -------------------------------------------------------------------------
+
+    def _snapshot(self) -> dict:
+        return {"player": self.player.snapshot(), "brightness": self.brightness}
+
+    def save(self, force: bool = False) -> None:
+        snap = self._snapshot()
+        if force or snap != self._last_saved:
+            self.state.save(snap)
+            self._last_saved = snap
+        self._next_save = self.clock() + SAVE_EVERY_S
+
+    # -- time ---------------------------------------------------------------------------
+
+    def timers(self, now: float) -> None:
+        if self._wd_interval and now >= self._next_wd:
+            sdnotify.notify("WATCHDOG=1")
+            self._next_wd = now + self._wd_interval
+        if self.halted:
+            return
+        if now >= self._next_battery:
+            self._next_battery = now + (2.0 if self.hal.kind != "pi" else self.cfg.battery.poll_s)
+            self.post(BatteryUpdate(self.hal.gauge.read(), now))
+        if self._shutdown_at is not None:
+            if now >= self._shutdown_at:
+                self._do_shutdown()
+            return
+        self.player.tick(now)
+        if now >= self._next_save and self.player.playing:
+            self.save()
+        if self.ui.expire(now):
+            self.dirty = True
+        if self.ui.overlay and self.ui.overlay.kind == "hold":
+            self.dirty = True                    # the word fills while the button is held
+        if self.screen.on:
+            sec = int(self.player.position)
+            if not self.ui.in_menu and sec != self._shown_second:
+                self._shown_second = sec
+                self.dirty = True
+            busy = self.buttons.busy() or (self.ui.overlay is not None and self.ui.overlay.kind == "hold")
+            if not busy and self.screen.update(now, self.player.playing, self.player.paused_since,
+                                               self.ui.in_menu):
+                self.ui.close_menu()
+                self.ui.overlay = None
+                self.hal.display.sleep()
+
+    def status(self, now: float) -> A.Status:
         b = self.battery
-        d.text((4, 16), f"bat {b.soc:5.1f}% {b.crate:+.1f}%/h" if b else "bat --", fill=(200, 200, 200), font=font)
-        d.text((4, 28), f"knob {self.knob_total:+d}" + ("" if self.magnet else "  NO MAGNET"),
-               fill=(200, 200, 200), font=font)
-        d.text((4, 40), f"lbo {'LOW' if self.hal.lbo.is_low() else 'ok'}", fill=(200, 200, 200), font=font)
-        for i, line in enumerate(self.log_lines):
-            d.text((4, 56 + i * 11), line, fill=(120, 200, 255), font=font)
-        return img
+        return A.Status(battery=b.soc if b else None,
+                        charging=bool(b and b.crate > self.cfg.battery.charging_crate),
+                        locked=self.locked, sleep_left=self.player.sleep_left(now))
 
+    def _maybe_render(self, now: float) -> None:
+        if self.halted or not self.screen.on or not self.dirty:
+            return
+        if now - self._last_render < 1 / self.cfg.display.max_fps:
+            return
+        self.dirty = False
+        self._last_render = now
+        img = self.render(now)
+        dx, dy = self.shift.offset(now)
+        self.hal.display.show(P.shift(img, dx, dy))
 
-def _short(ev) -> str:
-    name = type(ev).__name__
-    btn = getattr(ev, "button", None)
-    if btn is not None:
-        return f"{name} {btn.value}"
-    if hasattr(ev, "clicks"):
-        return f"{name} {ev.clicks:+d}"
-    return name
+    def render(self, now: float):
+        if self._shutdown_at is not None:
+            return A.shutting_down()
+        return self.ui.render(now, self.status(now))

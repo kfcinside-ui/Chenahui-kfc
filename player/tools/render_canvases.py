@@ -231,7 +231,6 @@ def b_menu(m=MENU):
     col = 128 - x - 2
     items, s = m["items"], m["sel"]
     f11 = T.small(11)
-    big = T.font(B_FONT, 26)
     y = 22
     for k in range(-1, 4):
         i = s + k

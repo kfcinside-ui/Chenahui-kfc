@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import logging.handlers
+import signal
 import sys
 
 from . import config
@@ -47,7 +48,10 @@ def main(argv=None) -> int:
     hal.display.show(splash())
 
     from .app import App
+    from .events import Quit
     app = App(cfg, hal)
+    # systemd stops us with SIGTERM: leave the loop normally so state gets saved.
+    signal.signal(signal.SIGTERM, lambda *_: app.post(Quit("sigterm")))
     try:
         app.run()
     except (KeyboardInterrupt, SystemExit):

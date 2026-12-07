@@ -91,7 +91,7 @@ class AudioCfg:
     release_after_pause_s: float = 300.0
     gapless: bool = True
     eq: str = "flat"
-    buffer_s: float = 1.0
+    buffer_s: float = 0.25          # bigger = fewer underruns, but volume/pause lag behind
 
 
 @dataclass

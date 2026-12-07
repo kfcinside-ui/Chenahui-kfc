@@ -48,31 +48,131 @@ def width(text: str, fnt) -> int:
     return int(fnt.getlength(text))
 
 
-def poster_lines(text: str, font_name: str, box_w: int = W, max_lines: int = 3,
-                 sizes=(60, 52, 46, 40, 34, 30, 26, 22), bleed: float = 1.22):
+VOWELS = set("аеёиоуыэюяaeiouy")
+_NO_LINE_START = set("ьъй")
+
+
+def hyphen_points(word: str) -> list[int]:
+    """Where a word may break: both parts keep a vowel and two letters, no part
+    starts with ь/ъ/й, a consonant stays with the vowel after it, and two
+    consonants after a vowel are not split from it (из-бран-ном, Испол-нители)."""
+    low = word.casefold()
+    out = []
+    for i in range(2, len(word) - 1):
+        left, right = low[:i], low[i:]
+        if not (left[-1].isalpha() and right[0].isalpha()) or right[0] in _NO_LINE_START:
+            continue
+        if not (VOWELS & set(left) and VOWELS & set(right)):
+            continue
+        a, b = left[-1], right[0]
+        if a not in VOWELS and b in VOWELS:            # C|V
+            continue
+        if a in VOWELS and b not in VOWELS and len(right) > 1 and right[1] not in VOWELS \
+                and right[1] not in _NO_LINE_START:    # V|CC
+            continue
+        out.append(i)
+    return out
+
+
+class _Tail(str):
+    """The second half of a hyphenated word: never hyphenated again."""
+
+
+def _break(words, fnt, limit: float, hyphenate: bool) -> list[str] | None:
+    lines, cur = [], ""
+    todo = list(words)
+    while todo:
+        w = todo.pop(0)
+        trial = (cur + " " + w).strip()
+        if width(trial, fnt) <= limit:
+            cur = trial
+            continue
+        if cur:
+            lines.append(cur)
+            cur = ""
+        if width(w, fnt) <= limit:
+            cur = w
+            continue
+        if not hyphenate or isinstance(w, _Tail):
+            return None
+        cut = [i for i in hyphen_points(w)
+               if width(w[:i] + "-", fnt) <= limit and width(w[i:], fnt) <= limit]
+        if not cut:
+            return None
+        i = cut[-1]
+        lines.append(w[:i] + "-")
+        todo.insert(0, _Tail(w[i:]))
+    if cur or not lines:
+        lines.append(cur)
+    return lines
+
+
+def _forced(words, fnt, limit: float) -> list[str]:
+    """Last resort: greedy lines, a word too wide even when hyphenated is cut with «…»."""
+    lines, cur = [], ""
+    for w in words:
+        if width(w, fnt) > limit:
+            parts = _break([w], fnt, limit, True) or [_ellipsis_line(w, fnt, limit)]
+        else:
+            parts = [w]
+        for part in parts:
+            trial = (cur + " " + part).strip()
+            if cur and width(trial, fnt) > limit:
+                lines.append(cur)
+                cur = part
+            else:
+                cur = trial
+    if cur or not lines:
+        lines.append(cur)
+    return lines
+
+
+def _ellipsis_line(line: str, fnt, limit: float) -> str:
+    line = line.rstrip("-")
+    while line and width(line + "…", fnt) > limit:
+        line = line[:-1]
+    return line.rstrip(" ,.;:-") + "…"
+
+
+def poster_lines(text: str, font_name: str, box_w: int = W, max_lines=3,
+                 sizes=(60, 52, 46, 40, 34, 30, 26, 22), bleed: float = 1.22,
+                 hyphen_below: int = 20):
     """Choose a size and split words into lines for giant type.
 
     Lines may run past the edge by up to ``bleed`` (cropping is part of the
-    look) but no further. Returns (font, lines).
+    look) but no further. ``max_lines`` is a number or a function of the size.
+    Long single words get hyphenated when unbroken text would need a size
+    under ``hyphen_below``. If nothing fits, the last line ends with «…»:
+    words are never dropped silently. Returns (font, lines).
     """
-    words = text.split()
-    fnt = None
-    lines: list[str] = []
-    for size in sizes:
-        fnt = theme.font(font_name, size)
-        lines, cur = [], ""
-        for w in words:
-            trial = (cur + " " + w).strip()
-            if cur and width(trial, fnt) > box_w * bleed:
-                lines.append(cur)
-                cur = w
-            else:
-                cur = trial
-        if cur:
-            lines.append(cur)
-        if len(lines) <= max_lines and all(width(l, fnt) <= box_w * bleed for l in lines):
-            return fnt, lines
-    return fnt, lines[:max_lines]
+    words = text.split() or [""]
+    limit = box_w * bleed
+    cap = max_lines if callable(max_lines) else (lambda size: max_lines)
+
+    def first_fit(hyphenate):
+        for size in sizes:
+            fnt = theme.font(font_name, size)
+            lines = _break(words, fnt, limit, hyphenate)
+            if lines is not None and len(lines) <= cap(size):
+                return fnt, lines
+        return None
+
+    plain = first_fit(False)
+    if plain and plain[0].size >= hyphen_below:
+        return plain
+    hyph = first_fit(True)
+    if hyph and (plain is None or hyph[0].size > plain[0].size):
+        return hyph
+    if plain:
+        return plain
+    fnt = theme.font(font_name, sizes[-1])
+    n = max(1, cap(sizes[-1]))
+    lines = _break(words, fnt, limit, True) or _forced(words, fnt, limit)
+    if len(lines) > n:
+        lines = lines[:n - 1] + [_ellipsis_line(lines[n - 1], fnt, limit)]
+    elif width(lines[-1], fnt) > limit:
+        lines[-1] = _ellipsis_line(lines[-1], fnt, limit)
+    return fnt, lines
 
 
 def filled_lines(lines, fnt, x: int, baselines, inks, progress: float,
@@ -91,7 +191,7 @@ def filled_lines(lines, fnt, x: int, baselines, inks, progress: float,
         full = layer(m, ink)
         low = layer(m, dim(ink, dim_k))
         split = Image.new("L", size, 0)
-        if cut > x:
+        if int(cut) > 0:             # x can be negative (text bleeds off the left edge)
             ImageDraw.Draw(split).rectangle((0, 0, int(cut) - 1, size[1]), fill=255)
         out = screen(out, Image.composite(full, low, split))
     return out
@@ -145,14 +245,16 @@ def shift(img: Image.Image, dx: int, dy: int) -> Image.Image:
 ICONS = {"◀": "back", "▶": "next", "‖": "pause"}
 
 
-def _icon_w(fnt) -> int:
+def _icon_w(fnt, part: str = "") -> int:
+    if part == "‖":
+        return max(8, int(fnt.size * 0.75))     # two bars must not merge into one
     return max(5, int(fnt.size * 0.55))
 
 
 def icon_text_width(text: str, fnt) -> int:
     w = 0
     for part in _split_icons(text):
-        w += _icon_w(fnt) if part in ICONS else width(part, fnt)
+        w += _icon_w(fnt, part) if part in ICONS else width(part, fnt)
     return w
 
 
@@ -185,20 +287,27 @@ def icon_text(d: ImageDraw.ImageDraw, xy, text: str, fnt, fill, anchor: str = "l
     top, bottom = y + cap, y
     for part in _split_icons(text):
         if part in ICONS:
-            w = _icon_w(fnt)
+            w = _icon_w(fnt, part)
             pad = 1
             if part == "◀":
                 d.polygon([(x + w - pad, top), (x + w - pad, bottom), (x + pad, (top + bottom) / 2)], fill=fill)
             elif part == "▶":
                 d.polygon([(x + pad, top), (x + pad, bottom), (x + w - pad, (top + bottom) / 2)], fill=fill)
             else:
-                bw = max(1, w // 4)
-                d.rectangle((x + pad, top, x + pad + bw, bottom), fill=fill)
-                d.rectangle((x + w - pad - bw, top, x + w - pad, bottom), fill=fill)
+                bw = max(2, (w - 2 * pad) // 3)
+                gap = max(2, w - 2 * pad - 2 * bw)
+                d.rectangle((x + pad, top, x + pad + bw - 1, bottom), fill=fill)
+                d.rectangle((x + pad + bw + gap, top, x + pad + 2 * bw + gap - 1, bottom), fill=fill)
             x += w
         else:
             d.text((x, y), part, font=fnt, fill=fill, anchor="ls")
             x += width(part, fnt)
+
+
+def tiny_lock(d: ImageDraw.ImageDraw, x: int, y: int, color) -> None:
+    """7x10 pixel padlock for the status row (the big one turns into a blob this small)."""
+    d.rectangle((x + 1, y, x + 5, y + 4), outline=color)
+    d.rectangle((x, y + 4, x + 6, y + 9), fill=color)
 
 
 def padlock(d: ImageDraw.ImageDraw, x: int, y: int, s: int, body, shackle=None, keyhole=(0, 0, 0)) -> None:
