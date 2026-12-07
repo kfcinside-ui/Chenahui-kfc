@@ -1,0 +1,13 @@
+# /etc/systemd/network/30-wlan0.network
+# The link stays down until player-sys wifi-on (bursts, upload mode, maintenance).
+[Match]
+Name=wlan0
+
+[Link]
+ActivationPolicy=manual
+RequiredForOnline=no
+
+[Network]
+DHCP=ipv4
+LinkLocalAddressing=no
+IPv6AcceptRA=no

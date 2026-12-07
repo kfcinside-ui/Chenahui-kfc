@@ -1,0 +1,15 @@
+#!/bin/sh
+# initramfs-tools hook, installed only between the two runs of install.sh:
+# puts pp-repart and the tools it needs into the initramfs.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case $1 in prereqs) prereqs; exit 0 ;; esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+for tool in sfdisk resize2fs e2fsck mke2fs dumpe2fs blockdev partx cmp dd; do
+    path=$(command -v "$tool") || { echo "pocketplayer: $tool is missing" >&2; exit 1; }
+    copy_exec "$path" /sbin
+done
+copy_file config /etc/mke2fs.conf /etc/mke2fs.conf
+copy_file script /usr/local/sbin/pp-repart /sbin/pp-repart

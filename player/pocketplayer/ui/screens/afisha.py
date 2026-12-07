@@ -229,14 +229,36 @@ def upload(phase: str, ip: str | None, clients: int, left_min: int | None, inks)
             d.text((3, 108), "подключено", font=f10, fill=inks[1], anchor="ls")
         elif left_min is not None:
             d.text((3, 108), f"выход через {left_min} мин", font=f10, fill=T.TEXT_DIM, anchor="ls")
-    elif phase == "nowifi":
+    else:
+        _wifi_trouble(d, phase)
+    P.icon_text(d, (3, 123), "◀ выйти", f10, T.TEXT_DIM)
+    return img
+
+
+def _wifi_trouble(d, phase: str) -> None:
+    f14, f10 = T.small(14), T.small(10)
+    if phase == "nowifi":
         d.text((3, 64), "Нет Wi-Fi", font=f14, fill=T.WARN, anchor="ls")
         d.text((3, 80), "проверь wifi.conf", font=f10, fill=T.TEXT_DIM, anchor="ls")
-        d.text((3, 93), "в папке /data/config", font=f10, fill=T.TEXT_DIM, anchor="ls")
+        d.text((3, 93), "в /data/config", font=f10, fill=T.TEXT_DIM, anchor="ls")
+        d.text((3, 106), "или на boot-разделе", font=f10, fill=T.TEXT_DIM, anchor="ls")
     else:
         d.text((3, 64), "Подключаюсь", font=f14, fill=T.TEXT, anchor="ls")
         d.text((3, 80), "к Wi-Fi", font=f10, fill=T.TEXT_DIM, anchor="ls")
-    P.icon_text(d, (3, 123), "◀ выйти", f10, T.TEXT_DIM)
+
+
+def service(phase: str, ip: str | None, inks) -> Image.Image:
+    """Maintenance boot: the root is writable, Wi-Fi and SSH are on. Same frame as upload."""
+    img, _ = giant_block("Сервис", inks, 6, 1.0, max_lines=1, sizes=(30, 28, 26, 24), x=-3)
+    d = ImageDraw.Draw(img)
+    f14, f10 = T.small(14), T.small(10)
+    if phase == "ready" and ip:
+        d.text((3, 64), ip, font=f14, fill=T.TEXT, anchor="ls")
+        d.text((3, 80), "корень на запись", font=f10, fill=T.TEXT_DIM, anchor="ls")
+        d.text((3, 93), "Wi-Fi и SSH включены", font=f10, fill=T.TEXT_DIM, anchor="ls")
+    else:
+        _wifi_trouble(d, phase)
+    P.icon_text(d, (3, 123), "держи ◀ — выйти", f10, T.TEXT_DIM)
     return img
 
 
@@ -279,6 +301,10 @@ def _seconds_word(n: int) -> str:
 
 def shutting_down() -> Image.Image:
     return message("Выключаюсь", "Подожди пару секунд")
+
+
+def rebooting() -> Image.Image:
+    return message("Перезагружаюсь", "Подожди полминуты")
 
 
 def safe_to_switch_off() -> Image.Image:

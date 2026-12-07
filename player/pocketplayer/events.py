@@ -98,6 +98,13 @@ class Quit:
     reason: str = ""
 
 
+@dataclass(frozen=True)
+class UpdateChecked:
+    """A new version in /data/app/new passed (or failed) its self-test."""
+    ok: bool
+    reason: str = ""
+
+
 # Audio ----------------------------------------------------------------------------
 
 @dataclass(frozen=True)

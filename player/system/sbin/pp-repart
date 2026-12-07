@@ -1,0 +1,91 @@
+#!/bin/sh
+# One-time repartitioning, from the initramfs between the two runs of install.sh:
+# shrink the root (partition 2) to ROOT_MIB and give the rest of the card to a
+# new ext4 partition 3 labelled "data" (/data). The disk id stays the same, so
+# root=PARTUUID=...-02 still points at the root.
+#
+#   pp-repart DISK [ROOT_MIB]          e.g. pp-repart /dev/mmcblk0 8192
+#
+# Does nothing (exit 0) if partition 3 exists. Refuses without touching
+# anything if the layout is unusual or the root holds too much to shrink.
+# If the kernel would not show the new partition right away, the next boot
+# finishes the job: the first MiB of partition 3 is zeroed before the table is
+# written, and a third partition that is still all zeros there is ours.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+DISK=$1
+ROOT_MIB=${2:-8192}
+MIN_DATA_MIB=1024
+MARGIN_MIB=512                     # free space left in the shrunk root
+ALIGN=8192                         # sectors (4 MiB), what SD cards like
+
+say() { echo "pp-repart: $*"; }
+die() { say "$*; nothing changed"; exit 1; }
+
+appear() {                          # wait up to ~3 s for a device node
+    i=0
+    while [ ! -b "$1" ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+    [ -b "$1" ]
+}
+
+reread() {
+    blockdev --rereadpt "$DISK" 2>/dev/null || true
+    appear "$DATA" && return 0
+    partx -u "$DISK" 2>/dev/null || partx -a "$DISK" 2>/dev/null || true
+    appear "$DATA"
+}
+
+finish() {                          # partition 3 exists and is empty: format it
+    say "making the data file system"
+    mke2fs -t ext4 -F -q -L data -m 1 "$DATA"
+    resize2fs "$ROOT"               # fill partition 2 exactly
+    e2fsck -f -y "$ROOT" || [ $? -le 1 ]
+    say "done: /data on $DATA"
+}
+
+case $DISK in *[0-9]) PP="${DISK}p" ;; *) PP=$DISK ;; esac
+ROOT="${PP}2"
+DATA="${PP}3"
+
+dump=$(sfdisk --dump "$DISK") || die "cannot read the partition table"
+echo "$dump" | grep -q '^label: dos' || die "not an MBR (dos) table"
+if echo "$dump" | grep -q "^${DATA} "; then
+    if [ "$(echo "$dump" | grep -c "^${PP}[0-9]")" -eq 3 ] && appear "$DATA" \
+        && cmp -s -n 1048576 "$DATA" /dev/zero; then
+        say "partition 3 is there but empty: finishing"
+        finish
+        exit 0
+    fi
+    say "partition 3 exists already"
+    exit 0
+fi
+nparts=$(echo "$dump" | grep -c "^${PP}[0-9]")
+[ "$nparts" -eq 2 ] || die "expected exactly 2 partitions, found $nparts"
+
+field() { echo "$dump" | sed -n "s|^${ROOT} *:.*$1= *\([0-9a-fx]*\).*|\1|p"; }
+start=$(field start)
+size=$(field size)
+if [ -z "$start" ] || [ -z "$size" ]; then die "cannot parse partition 2"; fi
+total=$(blockdev --getsz "$DISK")
+root_sectors=$((ROOT_MIB * 2048))
+data_start=$(( (start + root_sectors + ALIGN - 1) / ALIGN * ALIGN ))
+[ $((total - data_start)) -ge $((MIN_DATA_MIB * 2048)) ] || die "card too small for a /data partition"
+
+e2fsck -f -y "$ROOT" || [ $? -le 1 ] || die "the root file system has errors"
+bs=$(dumpe2fs -h "$ROOT" 2>/dev/null | sed -n 's/^Block size: *//p')
+min_blocks=$(resize2fs -P "$ROOT" 2>/dev/null | sed -n 's/.*: *\([0-9]*\)$/\1/p')
+if [ -z "$bs" ] || [ -z "$min_blocks" ]; then die "cannot size the root file system"; fi
+need_mib=$((min_blocks * bs / 1048576 + MARGIN_MIB))
+[ "$need_mib" -le "$ROOT_MIB" ] || die "the root needs ${need_mib} MiB, more than ${ROOT_MIB}"
+
+say "shrinking the root to $ROOT_MIB MiB"
+resize2fs "$ROOT" "$((ROOT_MIB - 16))M"
+# the old root's tail is free now; zero where partition 3 will start (see above)
+dd if=/dev/zero of="$DISK" bs=512 seek="$data_start" count=2048 conv=notrunc 2>/dev/null
+sync
+say "writing the partition table"
+echo ",$root_sectors" | sfdisk --no-reread --no-tell-kernel -q -N 2 "$DISK"
+echo "$data_start,,83" | sfdisk --no-reread --no-tell-kernel -q --append "$DISK"
+reread || { say "partition 3 did not appear; the next boot finishes the job"; exit 1; }
+finish

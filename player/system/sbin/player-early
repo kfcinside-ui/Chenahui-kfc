@@ -1,0 +1,97 @@
+#!/bin/bash
+# Runs once at boot, as root, after /data is mounted and before the player:
+#   1. the clock: no RTC, so continue from the time saved at the last shutdown;
+#   2. Wi-Fi off (the player turns it on only when it needs it);
+#   3. wifi.conf, player.toml, authorized_keys dropped on the boot partition
+#      (FAT, editable from any computer) move into /data/config;
+#   4. an empty file "ssh" (or ssh.txt) on the boot partition: reboot into
+#      maintenance, the way in when the screen or the buttons do not work;
+#   5. maintenance boot: Wi-Fi and SSH on.
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+DATA=${PLAYER_SYS_DATA:-/data}
+BOOT=${PLAYER_SYS_BOOT:-/boot/firmware}
+LIB=${PLAYER_SYS_LIB:-/usr/local/lib/pocketplayer}
+SYS=${PLAYER_SYS_HELPER:-/usr/local/sbin/player-sys}
+OWNER=${PLAYER_SYS_OWNER:-player}
+ERR="$BOOT/pocketplayer-error.txt"
+
+restore_clock() {
+    local saved now
+    saved=$(cat "$DATA/state/clock" 2>/dev/null) || return 0
+    [[ $saved =~ ^[0-9]+$ ]] || return 0
+    now=$(date +%s)
+    if (( saved > now )); then
+        date -s "@$saved" >/dev/null && echo "clock restored"
+    fi
+}
+
+valid() {   # valid NAME FILE -> 0, or 1 with the reason on stdout
+    case "$1" in
+        wifi.conf)       python3 "$LIB/wificonf.py" check "$2" 2>&1 ;;
+        player.toml)     python3 "$LIB/wificonf.py" check-toml "$2" 2>&1 ;;
+        authorized_keys) grep -qE '^(ssh-|ecdsa-|sk-)' "$2" || { echo "authorized_keys: ни одного ключа"; return 1; } ;;
+    esac
+}
+
+import_boot_files() {
+    local name f why errors="" moved=0 rw=0
+    for name in wifi.conf player.toml authorized_keys; do
+        f="$BOOT/$name"
+        [ -f "$f" ] || continue
+        if [ $rw = 0 ]; then
+            mount -o remount,rw "$BOOT" 2>/dev/null
+            rw=1
+        fi
+        if why=$(valid "$name" "$f"); then
+            install -d -m 0700 -o "$OWNER" -g "$OWNER" "$DATA/config"
+            # Notepad leaves a BOM and CRLF: store clean UTF-8.
+            if python3 -c 'import sys; d=open(sys.argv[1],"rb").read().decode("utf-8-sig"); open(sys.argv[2],"w").write(d.replace("\r\n","\n"))' \
+                    "$f" "$DATA/config/$name.new" &&
+                    chown "$OWNER:$OWNER" "$DATA/config/$name.new" &&
+                    chmod 0600 "$DATA/config/$name.new" &&
+                    mv -f "$DATA/config/$name.new" "$DATA/config/$name"; then
+                rm -f "$f"
+                moved=$((moved + 1))
+                echo "moved $name from the boot partition to $DATA/config"
+            else
+                errors+="$name: не удалось сохранить в $DATA/config"$'\n'
+            fi
+        else
+            errors+="$name: $why"$'\n'
+        fi
+    done
+    if [ $rw = 1 ]; then
+        if [ -n "$errors" ]; then
+            printf 'Плеер не забрал файлы с карты:\n\n%s\nИсправь и вставь карту снова.\n' "$errors" > "$ERR"
+        elif [ $moved -gt 0 ]; then
+            rm -f "$ERR"
+        fi
+        sync
+        mount -o remount,ro "$BOOT" 2>/dev/null
+    fi
+    return 0
+}
+
+maintenance_request() {
+    [ -e "$BOOT/ssh" ] || [ -e "$BOOT/ssh.txt" ] || return 1
+    mount -o remount,rw "$BOOT" 2>/dev/null
+    rm -f "$BOOT/ssh" "$BOOT/ssh.txt"
+    sync
+    mount -o remount,ro "$BOOT" 2>/dev/null
+    [ -e "$DATA/system/maint" ] && return 1
+    echo "ssh file on the boot partition: rebooting into maintenance"
+    "$SYS" maint-on
+}
+
+restore_clock
+rfkill block wifi 2>/dev/null
+import_boot_files
+maintenance_request && exit 0
+if [ -e "$DATA/system/maint" ]; then
+    echo "maintenance boot: Wi-Fi and SSH on"
+    "$SYS" wifi-on
+    "$SYS" ssh-on
+fi
+exit 0

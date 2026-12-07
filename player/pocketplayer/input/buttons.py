@@ -66,6 +66,11 @@ class ButtonMachine:
         """The last edge seen, before debounce."""
         return self._s[button].raw
 
+    def held_for(self, button: Btn, t: float) -> float:
+        """Seconds the button has been down (0 when up or used up by a combo)."""
+        s = self._s[button]
+        return t - s.down_t if s.down and not s.consumed else 0.0
+
     def hold_progress(self, button: Btn, t: float) -> float:
         """0..1 progress of the menu shutdown hold (for the on-screen ring)."""
         s = self._s[button]

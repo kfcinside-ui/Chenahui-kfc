@@ -1,0 +1,68 @@
+#!/bin/bash
+# The player's only way to root. sudoers lets the user "player" run exactly this
+# file; it takes one of the words below and nothing else, and runs nothing from /data.
+#
+#   poweroff | reboot | wifi-on | wifi-off | ssh-on | ssh-off | timesync | maint-on | maint-off
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# Paths can be moved for tests only; sudo resets the environment, so the player cannot.
+DATA=${PLAYER_SYS_DATA:-/data}
+LIB=${PLAYER_SYS_LIB:-/usr/local/lib/pocketplayer}
+RUN=${PLAYER_SYS_RUN:-/run/pocketplayer}
+IFACE=wlan0
+
+say() { echo "player-sys: $*" >&2; }
+
+wifi_on() {
+    install -d -m 0700 "$RUN"
+    if ! python3 "$LIB/wificonf.py" wpa "$DATA/config/wifi.conf" "$RUN/wpa.conf"; then
+        say "wifi.conf is not usable"
+        return 2
+    fi
+    rfkill unblock wifi
+    networkctl up "$IFACE" >/dev/null 2>&1 || ip link set "$IFACE" up
+    systemctl restart "wpa_supplicant@$IFACE.service"
+}
+
+wifi_off() {
+    systemctl stop "wpa_supplicant@$IFACE.service"
+    networkctl down "$IFACE" >/dev/null 2>&1 || ip link set "$IFACE" down
+    rfkill block wifi
+    return 0
+}
+
+ssh_on() {
+    systemctl start ssh.service
+}
+
+ssh_off() {
+    # Open sessions live in their own scopes and finish their copy; only new logins stop.
+    systemctl stop ssh.socket ssh.service 2>/dev/null
+    return 0
+}
+
+maint() {
+    if [ "$1" = on ]; then
+        install -d -m 0755 -o root -g root "$DATA/system"
+        : > "$DATA/system/maint"
+    else
+        rm -f "$DATA/system/maint"
+    fi
+    sync
+    systemctl reboot
+}
+
+[ $# -eq 1 ] || { say "one word expected"; exit 64; }
+case "$1" in
+    poweroff)  systemctl poweroff ;;
+    reboot)    systemctl reboot ;;
+    wifi-on)   wifi_on ;;
+    wifi-off)  wifi_off ;;
+    ssh-on)    ssh_on ;;
+    ssh-off)   ssh_off ;;
+    timesync)  systemctl start --no-block systemd-timesyncd.service ;;
+    maint-on)  maint on ;;
+    maint-off) maint off ;;
+    *)         say "unknown command"; exit 64 ;;
+esac

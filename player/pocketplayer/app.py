@@ -10,18 +10,19 @@ import logging
 import math
 import queue
 import shutil
+import threading
 import time
 
 from . import sdnotify
 from .events import (AudioEnded, AudioError, AudioStarted, BatteryUpdate, Btn, ComboLock, HoldEnd,
                      HoldStart, InksReady, KnobStatus, KnobTurn, LongHold, LowBatteryPin, Press, Quit,
-                     RawButton, ScanDone)
+                     RawButton, ScanDone, UpdateChecked)
 from .input.buttons import ButtonMachine
 from .input.poller import KnobPoller
 from .library import db
 from .library.browse import Library
 from .library.workers import CoverWorker, ScanWorker
-from .net.upload import UploadMode
+from .net.upload import ServiceMode, UploadMode
 from .playback.controller import Player
 from .power.battery import BatteryPolicy, PowerOff, Warn
 from .power.monitor import PowerMonitor
@@ -30,10 +31,11 @@ from .ui import poster as P
 from .ui import theme as T
 from .ui.burnin import PixelShift
 from .ui.screen_power import ScreenPower
-from .ui.menus import LIKED, UNLIKED, Entry
+from .ui.menus import LIKED, UNLIKED, Entry, Node
 from .ui.screens import afisha as A
 from .ui.ui import LOCK_S, UI
 from .ui.ymenus import YandexMenus
+from .update import FRESH, GOOD_AFTER_S, Updater
 from .yandex.hub import YandexHub
 
 log = logging.getLogger(__name__)
@@ -41,7 +43,22 @@ log = logging.getLogger(__name__)
 SAVE_EVERY_S = 30.0
 SHUTDOWN_FADE_S = 0.4
 COUNTDOWN_FADE_S = 3.0          # music fades out over the end of a low-battery countdown
+SERVICE_EXIT_S = 2.0            # hold ◀ this long on the «Сервис» screen to leave it
+UPDATE_QUIT_S = 1.5             # «Обновляюсь» stays this long before the restart
 AUDIO_EVENTS = (AudioStarted, AudioEnded, AudioError)
+
+UPDATING = ("Обновляюсь", "перезапуск через секунду")
+UPDATE_BAD = ("Обновление не подошло", "оставил прошлую версию")
+ROLLED_BACK = ("Откатил обновление", "новая версия не запустилась")
+
+
+def read_uptime() -> float | None:
+    """Seconds since the kernel started (the Pi has no other clock to trust at boot)."""
+    try:
+        with open("/proc/uptime") as f:
+            return float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 class App:
@@ -65,7 +82,7 @@ class App:
 
         if audio_factory is None:
             from .audio.mpv_backend import make_audio
-            audio = make_audio(self.post, cfg.audio, clock)
+            audio = make_audio(self.post, cfg.audio, clock, wait_card=hal.kind == "pi")
         else:
             audio = audio_factory(self.post)
         self.audio = audio
@@ -75,6 +92,12 @@ class App:
         self.yandex = YandexHub(self, client=yandex_client, disk=disk, wall=wall)
         self.ymenus = YandexMenus(self, self.yandex)
         self.upload: UploadMode | None = None
+        self.service: ServiceMode | None = None        # maintenance boot
+        self.updater = Updater(cfg.data_dir / "app")
+        self._update_quit_at: float | None = None
+        self._good_at: float | None = None
+        self.uptime = read_uptime
+        self.sound_after: float | None = None           # seconds from power-on to the first sound
 
         d = cfg.display
         self.screen = ScreenPower(d.off_paused_s, d.off_playing_s)
@@ -121,9 +144,10 @@ class App:
         except (ValueError, TypeError, KeyError, AttributeError) as e:
             log.warning("saved queue unusable: %s", e)
         self.set_brightness(int(data.get("brightness", self.brightness)) % 3, save=False)
-        self.player.resume(autoplay=True)
+        self.player.resume(autoplay=not self.hal.system.maintenance())
         self._last_saved = self._snapshot()
         self.rescan(manual=False)
+        self.after_boot(self.clock())
 
     def start(self) -> None:
         self.running = True
@@ -134,6 +158,17 @@ class App:
         self.yandex.start()
         self.boot()
         sdnotify.notify("READY=1")
+
+    def after_boot(self, now: float) -> None:
+        """Maintenance screen, rollback news, and the timer that approves a fresh update."""
+        if self.hal.system.maintenance():
+            self.service = ServiceMode(self.hal.system, self.yandex.service.set_hold, now)
+            self.service.poll(now)
+        if self.updater.rolled_back():
+            self.ui.toast(ROLLED_BACK, now, seconds=5.0)
+        if (self.updater.src / FRESH).exists():
+            self._good_at = now + GOOD_AFTER_S
+        self.dirty = True
 
     def stop(self) -> None:
         self.running = False
@@ -234,10 +269,24 @@ class App:
                 self.ui.show("lock", now, LOCK_S)
                 self.dirty = True
             return
+        if self.service is not None:
+            self._service_gesture(g, now)
+            return
         if self.upload is not None:
             self._upload_gesture(g, now)
             return
         self.ui.gesture(g, now)
+        self.dirty = True
+
+    def _service_gesture(self, g, now: float) -> None:
+        """Only one thing to do here: hold ◀ to reboot into normal mode."""
+        if isinstance(g, HoldStart) and g.button == Btn.BACK:
+            self.ui.overlay = None
+            self.ui.show("hold", now, 1e9)
+            self.ui.overlay.title = "Выйти"
+        elif isinstance(g, HoldEnd) and g.button == Btn.BACK:
+            if self.ui.overlay and self.ui.overlay.kind == "hold":
+                self.ui.overlay = None
         self.dirty = True
 
     def _upload_gesture(self, g, now: float) -> None:
@@ -272,6 +321,8 @@ class App:
         self.dirty = True
 
     def hold_progress(self, now: float) -> float:
+        if self.service is not None and self.buttons.is_down(Btn.BACK):
+            return min(1.0, self.buttons.held_for(Btn.BACK, now) / SERVICE_EXIT_S)
         return self.buttons.hold_progress(Btn.MENU, now)
 
     # -- events ----------------------------------------------------------------------
@@ -283,7 +334,12 @@ class App:
         elif self.halted:
             return
         elif isinstance(ev, AUDIO_EVENTS):
+            if isinstance(ev, AudioStarted) and self.sound_after is None and self.hal.kind == "pi":
+                self.sound_after = self.uptime()
+                log.info("first sound %.1f s after power on", self.sound_after or -1)
             self.player.on_audio_event(ev)
+        elif isinstance(ev, UpdateChecked):
+            self._update_checked(ev, now)
         elif isinstance(ev, KnobTurn):
             self._knob(ev.clicks, now)
         elif isinstance(ev, KnobStatus):
@@ -473,10 +529,43 @@ class App:
         return [Entry("Режим загрузки", "копировать музыку по Wi-Fi", act=self.start_upload)]
 
     def extra_settings_entries(self) -> list:
-        return []
+        def node():
+            return Node("Обслуживание", lambda: [
+                Entry("Перезагрузить", "корень на запись", act=lambda: self.set_service(True))])
+        return [Entry("Обслуживание", "перезагрузка с SSH", open=node)]
 
     def extra_about_entries(self) -> list:
-        return self.ymenus.about_entries()
+        out = []
+        if self.sound_after is not None:
+            out.append(Entry(f"Звук через {self.sound_after:.0f} с", "после включения"))
+        return out + self.ymenus.about_entries()
+
+    # -- maintenance ------------------------------------------------------------------
+
+    def set_service(self, on: bool) -> None:
+        """Reboot into maintenance (writable root, Wi-Fi and SSH) or back to normal."""
+        now = self.clock()
+        log.warning("maintenance %s: rebooting", "on" if on else "off")
+        self.ui.close_menu()
+        self.ui.overlay = None
+        if self.hal.kind != "pi":
+            # A PC does not reboot: act out the result right away.
+            self.hal.system.set_maintenance(on)
+            self.service = ServiceMode(self.hal.system, self.yandex.service.set_hold, now) if on else None
+            if not on:
+                self.yandex.service.set_hold(False)
+            self.dirty = True
+            return
+        self.save(force=True)
+        self.audio.stop()
+        self.hal.display.show(A.rebooting())
+        self.hal.display.persist()
+        self.halted = True
+        if not self.hal.system.set_maintenance(on):
+            log.error("maintenance switch failed")
+            self.halted = False
+            self.ui.toast("Не вышло", now, "перезагрузка не удалась")
+            self.dirty = True
 
     # -- upload mode ------------------------------------------------------------------
 
@@ -494,8 +583,35 @@ class App:
         self.upload.close()
         self.upload = None
         log.info("upload mode off")
-        self.rescan(manual=True)
-        self.ui.toast("Ищу новые файлы", now)
+        if self.updater.pending():
+            # The new version scans at its start; a rejected one is followed by a quiet scan.
+            self.ui.toast("Проверяю обновление", now, "это до минуты", seconds=120.0)
+            threading.Thread(target=self._check_update, name="update", daemon=True).start()
+        else:
+            self.rescan(manual=True)
+            self.ui.toast("Ищу новые файлы", now)
+        self.dirty = True
+
+    def _check_update(self) -> None:
+        ok, reason = self.updater.check()
+        self.post(UpdateChecked(ok, reason))
+
+    def _update_checked(self, ev: UpdateChecked, now: float) -> None:
+        try:
+            if ev.ok:
+                self.updater.apply()
+            else:
+                self.updater.reject(ev.reason)
+        except OSError as e:
+            log.error("update: %s", e)
+            ev = UpdateChecked(False, str(e))
+        if ev.ok:
+            self._light(now)
+            self.ui.toast(UPDATING, now, seconds=60.0)
+            self._update_quit_at = now + UPDATE_QUIT_S
+        else:
+            self.ui.toast(UPDATE_BAD, now, seconds=5.0)
+            self.rescan(manual=False)
         self.dirty = True
 
     # -- inks -------------------------------------------------------------------------
@@ -561,6 +677,19 @@ class App:
         self.player.tick(now)
         if self.yandex.wave.active:
             self.yandex.wave.tick()
+        if self.service is not None:
+            if self.service.poll(now):
+                self.dirty = True
+            if self.buttons.is_down(Btn.BACK) and self.buttons.held_for(Btn.BACK, now) >= SERVICE_EXIT_S:
+                self.set_service(False)
+                return
+        if self._update_quit_at is not None and now >= self._update_quit_at:
+            self._update_quit_at = None
+            self.hal.display.persist()               # keep «Обновляюсь» until the new version draws
+            self.post(Quit("update"))
+        if self._good_at is not None and now >= self._good_at:
+            self._good_at = None
+            self.updater.mark_good()
         if self.upload is not None:
             if self.upload.poll(now):
                 self.dirty = True
@@ -578,7 +707,7 @@ class App:
             if not self.ui.in_menu and sec != self._shown_second:
                 self._shown_second = sec
                 self.dirty = True
-            busy = (self.buttons.busy() or self._auto_off_at is not None
+            busy = (self.buttons.busy() or self._auto_off_at is not None or self.service is not None
                     or (self.ui.overlay is not None and self.ui.overlay.kind == "hold"))
             if not busy and self.screen.update(now, self.player.playing, self.player.paused_since,
                                                self.ui.in_menu):
@@ -605,7 +734,7 @@ class App:
         return A.Status(battery=b.soc if b else None,
                         charging=self.policy.charging(b),
                         locked=self.locked, sleep_left=self.player.sleep_left(now),
-                        wifi=self.yandex.service.radio or self.upload is not None)
+                        wifi=self.yandex.service.radio or self.upload is not None or self.service is not None)
 
     def _maybe_render(self, now: float) -> None:
         if self.halted or not self.screen.on or not self.dirty:
@@ -621,6 +750,8 @@ class App:
     def render(self, now: float):
         if self._shutdown_at is not None:
             return A.shutting_down()
+        if self.service is not None and self.ui.overlay is None:
+            return A.service(self.service.phase(now), self.service.ip, T.INK_PAIRS[3])
         if self.upload is not None and self.ui.overlay is None:
             u = self.upload
             return A.upload(u.phase(now), u.ip, u.clients, u.left_min(now), self.current_inks())

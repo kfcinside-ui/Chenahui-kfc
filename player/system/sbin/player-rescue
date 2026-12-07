@@ -1,0 +1,25 @@
+#!/bin/bash
+# OnFailure= of player.service: the player failed to start several times in a row.
+# A version copied in upload mode that never settled (src/.fresh) is swapped back
+# for the previous one; otherwise wait a little and try again, so the player is
+# never left dead. Only renames folders and talks to systemd; runs nothing from /data.
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+APP=${PLAYER_SYS_DATA:-/data}/app
+WAIT=${PLAYER_RESCUE_WAIT:-30}
+
+if [ -e "$APP/src/.fresh" ] && [ -d "$APP/prev" ] && [ ! -L "$APP/prev" ]; then
+    rm -rf "$APP"/broken-*
+    stamp=$(date +%Y%m%d-%H%M%S)
+    if mv -T "$APP/src" "$APP/broken-$stamp" && mv -T "$APP/prev" "$APP/src"; then
+        rm -f "$APP/src/.fresh"
+        : > "$APP/rolled-back"
+        echo "rolled back to the previous version; the broken one is in broken-$stamp"
+    fi
+else
+    echo "player keeps failing; trying again in $WAIT s"
+    sleep "$WAIT"
+fi
+systemctl reset-failed player.service
+systemctl start --no-block player.service

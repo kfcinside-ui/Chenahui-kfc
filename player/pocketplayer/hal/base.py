@@ -100,6 +100,17 @@ class System(ABC):
         """True while the whole system is shutting down (not a plain service restart)."""
         return False
 
+    def reboot(self) -> bool:
+        return False
+
+    def maintenance(self) -> bool:
+        """Booted for maintenance: writable root, Wi-Fi and SSH on."""
+        return False
+
+    def set_maintenance(self, on: bool) -> bool:
+        """Set or clear the maintenance flag and reboot (on the Pi this call does not return)."""
+        return False
+
 
 @dataclass
 class Hal:

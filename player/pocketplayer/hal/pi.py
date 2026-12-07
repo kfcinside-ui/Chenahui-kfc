@@ -11,6 +11,8 @@ import logging
 import shutil
 import subprocess
 import threading
+import time
+from pathlib import Path
 
 from ..events import BatteryReading, Btn
 from .base import AngleSensor, Buttons, ButtonCallback, Display, FuelGauge, Hal, LowBatteryPin, System
@@ -44,14 +46,29 @@ def decode_max17048(vcell: bytes, soc: bytes, crate: bytes) -> BatteryReading:
     return BatteryReading(soc=min(pct, 100.0), voltage=v, crate=raw * 0.208)
 
 
+def retry(fn, seconds: float = 5.0, step: float = 0.25, errors=(OSError,), sleep=time.sleep,
+          clock=time.monotonic):
+    """Call fn until it stops raising OSError. The service starts right after /data is
+    mounted, sometimes before udev has given the player group access to SPI and GPIO."""
+    end = clock() + seconds
+    while True:
+        try:
+            return fn()
+        except errors as e:
+            if clock() >= end:
+                raise
+            log.info("device not ready yet (%s), retrying", e)
+            sleep(step)
+
+
 class OledSSD1351(Display):
     def __init__(self, cfg):
         from luma.core.interface.serial import spi
         from luma.oled.device import ssd1351
 
         d, p = cfg.display, cfg.pins
-        serial = spi(port=d.spi_port, device=d.spi_device, gpio_DC=p.oled_dc,
-                     gpio_RST=p.oled_rst, bus_speed_hz=d.spi_hz)
+        serial = retry(lambda: spi(port=d.spi_port, device=d.spi_device, gpio_DC=p.oled_dc,
+                                   gpio_RST=p.oled_rst, bus_speed_hz=d.spi_hz))
         self.dev = ssd1351(serial, width=128, height=128, rotate=d.rotate, bgr=d.bgr)
         self.set_brightness(d.brightness)
 
@@ -82,7 +99,8 @@ class GpioButtons(Buttons):
 
         p = self.cfg.pins
         for btn, pin in ((Btn.BACK, p.back), (Btn.PLAY, p.play), (Btn.NEXT, p.next), (Btn.MENU, p.menu)):
-            dev = Button(pin, pull_up=True, bounce_time=None)
+            # gpiozero reports a gpiochip it may not open yet as its own error, not OSError
+            dev = retry(lambda pin=pin: Button(pin, pull_up=True, bounce_time=None), errors=(Exception,))
             dev.when_pressed = lambda b=btn: callback(b, True)
             dev.when_released = lambda b=btn: callback(b, False)
             self._devs.append(dev)
@@ -160,7 +178,7 @@ class GpioLbo(LowBatteryPin):
         from gpiozero import DigitalInputDevice
 
         # pull_up=True: the device is "active" when the pin is pulled low
-        self.dev = DigitalInputDevice(cfg.pins.lbo, pull_up=True)
+        self.dev = retry(lambda: DigitalInputDevice(cfg.pins.lbo, pull_up=True), errors=(Exception,))
 
     def is_low(self) -> bool:
         return bool(self.dev.is_active)
@@ -168,6 +186,9 @@ class GpioLbo(LowBatteryPin):
 
 class PiSystem(System):
     HELPER = "/usr/local/sbin/player-sys"
+
+    def __init__(self, data_dir: Path = Path("/data")):
+        self.maint_flag = Path(data_dir) / "system" / "maint"
 
     def _run(self, *args: str, timeout: float = 30) -> subprocess.CompletedProcess | None:
         cmd = ["sudo", "-n", self.HELPER, *args]
@@ -193,6 +214,15 @@ class PiSystem(System):
         except (OSError, subprocess.TimeoutExpired):
             return False
         return r.stdout.strip() == "stopping"
+
+    def reboot(self) -> bool:
+        return self._ok("reboot")
+
+    def maintenance(self) -> bool:
+        return self.maint_flag.exists()
+
+    def set_maintenance(self, on: bool) -> bool:
+        return self._ok("maint-on" if on else "maint-off")
 
     def wifi(self, on: bool) -> bool:
         return self._ok("wifi-on" if on else "wifi-off", timeout=40)
@@ -231,7 +261,7 @@ class PiSystem(System):
 
 def make_pi(cfg) -> Hal:
     return Hal(kind="pi", display=OledSSD1351(cfg), buttons=GpioButtons(cfg),
-               knob=AS5600(cfg), gauge=MAX17048(cfg), lbo=GpioLbo(cfg), system=PiSystem())
+               knob=AS5600(cfg), gauge=MAX17048(cfg), lbo=GpioLbo(cfg), system=PiSystem(cfg.data_dir))
 
 
 def is_raspberry_pi() -> bool:

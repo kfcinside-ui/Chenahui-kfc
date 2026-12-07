@@ -1,0 +1,12 @@
+# Started by player.service when it keeps failing (OnFailure=).
+[Unit]
+Description=Pocket player: roll back a bad update or try again
+DefaultDependencies=no
+After=data.mount
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/player-rescue
+TimeoutStartSec=120

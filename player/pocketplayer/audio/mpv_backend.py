@@ -106,8 +106,27 @@ class MpvAudio(Audio):
             pass
 
 
-def make_audio(post, cfg, clock=None, prefer: str = "auto"):
+def wait_for_sound_card(timeout: float = 5.0, pattern: str = "/dev/snd/pcmC*D*p",
+                        sleep=None, clock=None) -> bool:
+    """The service starts right after /data is mounted; the I2S card's driver may load a
+    moment later. mpv opened without a card would play silently, so wait a little."""
+    import glob
+    import time
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    end = clock() + timeout
+    while not glob.glob(pattern):
+        if clock() >= end:
+            log.error("no sound card after %.0f s", timeout)
+            return False
+        sleep(0.1)
+    return True
+
+
+def make_audio(post, cfg, clock=None, prefer: str = "auto", wait_card: bool = False):
     """mpv if libmpv is available, else the silent fake (PC without mpv)."""
+    if wait_card:
+        wait_for_sound_card()
     if prefer != "fake":
         try:
             return MpvAudio(post, cfg, ao="null" if prefer == "null" else None)

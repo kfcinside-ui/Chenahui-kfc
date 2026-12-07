@@ -1,0 +1,3 @@
+# /etc/sudoers.d/pocketplayer: the player may run its one helper as root, nothing else.
+# player-sys accepts a single word from a fixed list and runs nothing from /data.
+player ALL=(root) NOPASSWD: /usr/local/sbin/player-sys

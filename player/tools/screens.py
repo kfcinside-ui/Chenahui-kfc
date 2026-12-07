@@ -363,6 +363,113 @@ def yandex_screens(out: list) -> None:
         out += s.shots
 
 
+def system_screens(out: list) -> None:
+    """Stage 5: maintenance, rebooting, updates from upload mode, rollback, boot time."""
+    import threading
+    import time
+    from types import SimpleNamespace as NS
+
+    from pocketplayer.events import AudioStarted
+    from pocketplayer.update import FRESH
+
+    def toast_until(s, title, limit=5.0):
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            o = s.app.ui.overlay
+            if o is not None and o.title == title:
+                return
+            s.run(0.05)
+            time.sleep(0.01)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        s = Session(Path(tmp))
+        s.run(0.1)
+        s.press(Btn.MENU)
+        s.goto("Настройки")
+        view = s.app.ui.stack[-1]
+        names = [e.label for e in view.node.entries()]
+        s.click(view.index - names.index("Обслуживание"))
+        s.shot("Настройки: Обслуживание")
+        s.press(Btn.NEXT)
+        s.shot("Обслуживание")
+        s.hal.system.connect_ok = False
+        s.press(Btn.NEXT)
+        s.run(0.5)
+        s.shot("Сервис: подключаюсь")
+        s.hal.system.connect_ok = True
+        s.run(2.1)
+        s.shot("Сервис: адрес")
+        s.hal.buttons.set(Btn.BACK, True)
+        s.run(1.0)
+        s.shot("Сервис: держи «назад»")
+        s.hal.buttons.set(Btn.BACK, False)
+        s.run(0.1)
+        s.hal.kind = "pi"
+        s.hal.buttons.set(Btn.BACK, True)
+        s.run(2.2)
+        s.hal.buttons.set(Btn.BACK, False)
+        s.run(0.1)
+        s.shots.append(("Перезагружаюсь", s.hal.display.image.copy()))
+        out += s.shots
+
+    with tempfile.TemporaryDirectory() as tmp:
+        app_dir = Path(tmp) / "app"
+        for d in ("src", "new"):
+            (app_dir / d / "pocketplayer").mkdir(parents=True)
+            (app_dir / d / "pocketplayer" / "__main__.py").write_text(f"# {d}\n")
+        s = Session(Path(tmp))
+        s.run(0.1)
+        gate = threading.Event()
+
+        def slow(cmd, **kw):
+            gate.wait(5)
+            return NS(returncode=0, stdout="", stderr="")
+        s.app.updater.run = slow
+        s.app.start_upload()
+        s.run(0.2)
+        s.press(Btn.BACK)
+        s.run(0.3)
+        s.shot("проверяю обновление")
+        gate.set()
+        toast_until(s, "Обновляюсь")
+        s.shot("обновляюсь")
+        out += s.shots[-2:]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        app_dir = Path(tmp) / "app"
+        for d in ("src", "new"):
+            (app_dir / d / "pocketplayer").mkdir(parents=True)
+            (app_dir / d / "pocketplayer" / "__main__.py").write_text(f"# {d}\n")
+        s = Session(Path(tmp))
+        s.run(0.1)
+        s.app.updater.run = lambda cmd, **kw: NS(returncode=1, stdout="", stderr="ImportError: x")
+        s.app.start_upload()
+        s.run(0.2)
+        s.press(Btn.BACK)
+        toast_until(s, "Обновление не подошло")
+        s.shot("обновление не подошло")
+        out += s.shots[-1:]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        app_dir = Path(tmp) / "app"
+        (app_dir / "src").mkdir(parents=True)
+        (app_dir / "src" / FRESH).write_text("")
+        (app_dir / "rolled-back").write_text("")
+        s = Session(Path(tmp))
+        s.app.boot()
+        s.run(0.1)
+        s.shot("откатил обновление")
+        s.run(4)
+        s.hal.kind = "pi"
+        s.app.uptime = lambda: 11.6
+        s.app.post(AudioStarted("x"))
+        s.run(0.05)
+        s.press(Btn.MENU)
+        s.goto("Настройки", "О плеере")
+        s.shot("О плеере: звук через")
+        out += s.shots[-2:]
+
+
 def _sk(n):
     from pocketplayer.library.db import sort_key
     return sort_key(n)
@@ -391,6 +498,7 @@ def main(out: Path) -> None:
     power_screens(shots)
     fast_scroll(shots)
     yandex_screens(shots)
+    system_screens(shots)
     for i, (name, img) in enumerate(shots):
         img.resize((512, 512), Image.NEAREST).save(out / f"{i:02d}.png")
     sheet(shots).save(out / "sheet.png")

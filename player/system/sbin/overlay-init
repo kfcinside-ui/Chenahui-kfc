@@ -1,0 +1,73 @@
+#!/bin/sh
+# PID 1 before systemd (cmdline: init=/sbin/overlay-init). Puts a RAM overlay over
+# the read-only root, so nothing is written to the root partition and the slider
+# can cut power at any moment. Everything we keep lives on /data.
+#
+# No overlay (a writable root, for apt upgrade) when:
+#   - /data/system/maint exists (menu «Обслуживание» or `player-sys maint-on`), or
+#   - the kernel command line has pp.nooverlay.
+# From any computer: remove init=/sbin/overlay-init from cmdline.txt.
+# Any failure before the switch boots without the overlay rather than not at all.
+
+P=${OI_PREFIX:-}          # tests run this script against a fake tree
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+UPPER_SIZE=64m
+LOWER=/media/root-ro
+RW=/media/root-rw
+
+log() { echo "overlay-init: $*" > "$P/dev/kmsg" 2>/dev/null || echo "overlay-init: $*"; }
+
+plain_boot() {
+    log "$1: booting with the root as it is"
+    umount "$P/mnt" 2>/dev/null
+    exec "$P/sbin/init"
+}
+
+[ -e "$P/proc/cmdline" ] || mount -t proc proc "$P/proc"
+[ -e "$P/dev/null" ] || mount -t devtmpfs devtmpfs "$P/dev"
+cmdline=$(cat "$P/proc/cmdline")
+
+case " $cmdline " in *" pp.nooverlay "*) plain_boot "pp.nooverlay";; esac
+
+root_uuid=$(echo "$cmdline" | sed -n 's/.*root=PARTUUID=\([^ ]*\).*/\1/p')
+[ -n "$root_uuid" ] || plain_boot "no root=PARTUUID"
+root_dev=$(findfs "PARTUUID=$root_uuid") || plain_boot "root not found"
+data_dev=$(findfs "PARTUUID=${root_uuid%-*}-03" 2>/dev/null)
+
+mount -t tmpfs -o size=1m,mode=0755 inittemp "$P/mnt" || plain_boot "no tmpfs"
+if [ -n "$data_dev" ]; then
+    mkdir -p "$P/mnt/data"
+    if mount -t ext4 -o ro,noload "$data_dev" "$P/mnt/data"; then
+        if [ -e "$P/mnt/data/system/maint" ]; then
+            umount "$P/mnt/data"
+            plain_boot "maintenance flag"
+        fi
+        umount "$P/mnt/data"
+    fi
+fi
+
+mkdir -p "$P/mnt/lower" "$P/mnt/rw" "$P/mnt/newroot"
+mount -t ext4 -o ro "$root_dev" "$P/mnt/lower" || plain_boot "cannot mount the root again"
+mount -t tmpfs -o "size=$UPPER_SIZE,mode=0755" root-rw "$P/mnt/rw" || plain_boot "no tmpfs for the upper layer"
+mkdir -p "$P/mnt/rw/upper" "$P/mnt/rw/work"
+mount -t overlay -o "lowerdir=$P/mnt/lower,upperdir=$P/mnt/rw/upper,workdir=$P/mnt/rw/work" \
+    overlay "$P/mnt/newroot" || plain_boot "overlay mount failed"
+
+# The overlay's fstab: no line for / (systemd must not remount it), boot partition read-only.
+awk '$2 == "/" { next }
+     ($2 == "/boot/firmware" || $2 == "/boot") && $1 !~ /^#/ { $4 = $4 ",ro" }
+     { print }' "$P/mnt/lower/etc/fstab" > "$P/mnt/newroot/etc/fstab"
+
+cd "$P/mnt/newroot" || plain_boot "cd"
+pivot_root . mnt || plain_boot "pivot_root failed"
+# Our stdin/stdout still point into the old /dev, hence the lazy unmounts.
+exec chroot . /bin/sh -c "
+    mount --move /mnt/mnt/lower $LOWER
+    mount --move /mnt/mnt/rw $RW
+    umount /mnt/mnt
+    umount /mnt/proc 2>/dev/null
+    umount -l /mnt/dev 2>/dev/null
+    umount -l /mnt
+    exec /sbin/init
+"

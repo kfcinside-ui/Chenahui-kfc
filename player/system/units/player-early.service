@@ -1,0 +1,19 @@
+# Before the player: clock from /data, Wi-Fi off, files from the boot partition,
+# Wi-Fi and SSH on a maintenance boot. Takes ~0.1 s on a normal boot.
+[Unit]
+Description=Pocket player: clock, Wi-Fi off, files from the boot partition
+DefaultDependencies=no
+RequiresMountsFor=/data
+Wants=boot-firmware.mount
+After=boot-firmware.mount systemd-udev-trigger.service
+Before=player.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/player-early
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

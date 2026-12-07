@@ -1,0 +1,3 @@
+# /etc/udev/rules.d/90-pocketplayer-wifi.rules
+# Wi-Fi starts switched off; the player turns it on for short bursts.
+ACTION=="add", SUBSYSTEM=="rfkill", ATTR{type}=="wlan", ATTR{soft}="1"

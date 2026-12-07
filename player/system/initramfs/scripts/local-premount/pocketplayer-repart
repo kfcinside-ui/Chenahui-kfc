@@ -1,0 +1,20 @@
+#!/bin/sh
+# Runs in the initramfs before the root is mounted (ROOT is the device by now):
+# once, shrink the root and make the /data partition. The log goes to /run,
+# which the real system keeps, so install.sh can show it.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case $1 in prereqs) prereqs; exit 0 ;; esac
+
+case $ROOT in
+    /dev/*[0-9]p2) disk=${ROOT%p2} ;;
+    /dev/sd[a-z]2) disk=${ROOT%2} ;;
+    *) echo "pocketplayer: root is $ROOT, not partition 2; not repartitioning" >/run/pocketplayer-repart.log
+       exit 0 ;;
+esac
+[ -b "$disk" ] || exit 0
+echo "pocketplayer: preparing the /data partition, this takes a minute"
+/sbin/pp-repart "$disk" 8192 >/run/pocketplayer-repart.log 2>&1
+echo "pp-repart exit $?" >>/run/pocketplayer-repart.log
+tail -n 3 /run/pocketplayer-repart.log
+exit 0

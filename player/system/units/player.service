@@ -1,0 +1,33 @@
+# The player. Starts as soon as /data is mounted, without waiting for the rest
+# of the boot (DefaultDependencies=no), so music comes in ~10-15 s.
+[Unit]
+Description=Pocket player
+DefaultDependencies=no
+Requires=data.mount
+Wants=player-early.service
+After=data.mount systemd-journald.socket systemd-udev-trigger.service systemd-modules-load.service player-early.service
+Conflicts=shutdown.target
+Before=shutdown.target
+# Five failed starts in two minutes: player-rescue rolls back a fresh update or waits and retries.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+OnFailure=player-rescue.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=player
+Group=player
+WorkingDirectory=/data/app/src
+Environment=PLAYER_DATA=/data PYTHONUNBUFFERED=1
+ExecStart=/data/app/venv/bin/python -m pocketplayer --hal pi
+Restart=always
+RestartSec=1
+TimeoutStartSec=60
+TimeoutStopSec=10
+WatchdogSec=15
+MemoryMax=300M
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

@@ -170,16 +170,25 @@ player/
 - Мелкие решения: значок Wi-Fi в строке статуса во время пачки; метаданные обновляются при входе в «Яндекс», если старше ~1 ч; очередь лайков и фидбека сама включает Wi-Fi не чаще раза в 15 мин; в режиме загрузки ▶ — следующий трек, ▶‖ — пауза.
 - Для проверки без токена: `python -m pocketplayer --fake-yandex [файл.mp3]` — выдуманный каталог, каждое «скачивание» — копия файла.
 
-**5. Образ и система (install.sh).**
-- Фаза 1: пакеты apt (`libmpv2 python3-{gpiozero,lgpio,pil,mutagen,smbus2,spidev,requests,aiohttp} wpasupplicant systemd-resolved`), разовый initramfs-хук разметки, перезагрузка.
-- Фаза 2:
-  - fstab `/data ext4 noatime`, venv `--system-site-packages` в `/data/app`, pip `luma.oled yandex-music`, `compileall`;
-  - пользователь `player`, юнит, `player-sys`, sudoers, shutdown-хук;
-  - config.txt: `disable-bt`, LED off, `arm_freq=800`, `gpu_mem=16`, без `vc4-kms-v3d`, `disable_splash`, `boot_delay=0`;
-  - cmdline: `quiet`, `init=/sbin/overlay-init`;
-  - убрать initramfs; отключить NM, bluetooth, hciuart, avahi, triggerhappy, cron, dphys-swapfile, apt/man-db/e2scrub-таймеры, `*-wait-online`; sshd и timesyncd только по требованию;
-  - journald volatile, аппаратный сторож.
-- Режим обслуживания: флаг на boot-разделе (`player-sys maint-on`) отключает overlay при следующей загрузке.
+**5. Образ и система (install.sh).** Две фазы одного `sudo ./install.sh`: фаза 1 ставит пакеты, пользователя `player` и разовый шаг разметки, следующая загрузка ужимает корень до 8 ГБ и делает /data; фаза 2 ставит всё остальное.
+
+Как сделано (готово, экраны — `canvases/stage5-screens.png`):
+- **Разметка** — `system/sbin/pp-repart` в initramfs (хук только между фазами): `e2fsck`, `resize2fs`, `sfdisk -N 2` + `--append`, `mke2fs -L data`. Id диска не меняется, `root=PARTUUID=…-02` остаётся верным.
+  - Отказ без изменений, если корень не влезает (минимум `resize2fs -P` + 512 МБ) или раскладка необычная.
+  - Начало будущего p3 обнуляется до записи таблицы: если ядро не показало раздел сразу, следующая загрузка узнаёт пустой p3 и доделывает работу; чужой p3 не трогается.
+  - Проверено на образе карты на loop-устройстве (`tests/test_system_repart.py`, нужен root).
+- **Корень только для чтения** — `system/sbin/overlay-init` (PID 1 до systemd): tmpfs 64 МБ поверх корня, в fstab оверлея нет строки `/`, `/boot/firmware` только чтение. Любая ошибка — обычная загрузка, а не никакая.
+- **Обслуживание** — флаг `/data/system/maint` (root). Меню «Настройки» → «Обслуживание» → «Перезагрузить» или пустой файл `ssh` на boot-разделе. Загрузка без оверлея, Wi-Fi и SSH включены, на экране «Сервис» с IP, выход — держать ◀ 2 с.
+- **Граница прав** — `player-sys` (sudoers разрешает только его): `poweroff`, `reboot`, `wifi-on/off`, `ssh-on/off`, `timesync`, `maint-on/off`. Кода из /data не запускает.
+- **Wi-Fi** — `/data/config/wifi.conf` (TOML: имя, пароль, `hidden`) → `wificonf.py` → wpa_supplicant (SSID в hex, PSK через PBKDF2). systemd-networkd с `ActivationPolicy=manual`, Wi-Fi заблокирован с загрузки (udev + `rfkill`). При установке сети переносятся из NetworkManager (`/etc` на Bookworm, `/run` от netplan на Trixie).
+- **Ранний старт** — `player-early` (часы из `/data/state/clock`, Wi-Fi выкл, файлы с boot-раздела → /data/config) и `player.service` с `DefaultDependencies=no` сразу после `data.mount`. Pi HAL до 5 с повторяет открытие SPI/GPIO и ждёт звуковую карту, пока udev раздаёт права.
+- **Надёжность** — `Type=notify`, `WatchdogSec=15`, `Restart=always`, `MemoryMax=300M`, `Nice=-5`; 5 падений за 2 мин → `player-rescue`: откат свежего обновления или пауза 30 с и снова запуск. Аппаратный сторож `RuntimeWatchdogSec=14`, журнал в RAM.
+- **Обновление** — папка `pocketplayer` в `/data/app/new` по SFTP. При выходе из режима загрузки: `compileall` + `--selftest` из new, при успехе src→prev, new→src, метка `.fresh` (снимается через 2 мин работы). Не прошло — new→rejected. Не стартует — откат.
+- **config.txt / cmdline.txt** — `bootcfg.py`: свой блок между метками в конце (строки ТЗ + `disable-bt`, `enable_uart=1`, LED выкл, `arm_freq=800`, `gpu_mem=16`, `disable_splash`, `boot_delay=0`, `*_auto_detect=0`). Мешающие строки комментируются с пометкой `#pocketplayer#`, оригинал в `*.pocketplayer-orig`. cmdline: `console=serial0,115200`, без `console=tty1` и splash, `ro quiet loglevel=3`, `init=/sbin/overlay-init`.
+- **initramfs** после фазы 2 выключен, если ядро само монтирует корень (`CONFIG_EXT4_FS=y`, MMC встроен); иначе оставлен.
+- **Службы** — mask: NetworkManager, ModemManager, bluetooth, hciuart, avahi, triggerhappy, cron, rsyslog, dphys-swapfile, таймеры apt/man-db/e2scrub/fstrim/logrotate, keyboard/console-setup, getty@tty1, plymouth, cloud-init, userconfig, sshswitch, `*-wait-online`, systemd-rfkill. По требованию: ssh, timesyncd. Включены: networkd, resolved, player-early, player.
+- **Команды:** `--check-yandex` (токен, лайки, плейлисты, пробное скачивание; Wi-Fi включает и выключает сам), `--selftest` (импорт всего, рендер экранов). «О плеере» показывает «Звук через N с» после включения.
+- Мелкие решения: домашняя папка `player` — `/data` (SFTP открывается сразу там); ключи SSH пользователя, запустившего установку, открывают и `player`; `commit=60` для /data; `e2fsck` не смотрит на время (часов нет); строка корня в `/etc/fstab` не меняется (поэтому в обслуживании корень на запись).
 
 **6. Окно-симулятор на ПК (на будущее, после этапа 5).**
 - Своё окно вместо окна luma.emulator: корпус плеера, экран ×4, кнопки (клик и удержание мышью), крутилка (тянуть мышью или колесо), ползунок заряда, переключатели «зарядка», LBO, «магнит».
@@ -193,8 +202,8 @@ player/
 - `cd player && pytest -q`: тесты крутилки, кнопок, политики батареи, медиатеки, очереди, кэша и офлайна Яндекса, гашения экрана.
 - В контейнере headless-прогон со сценарием нажатий отдаёт PNG экранов, они отправляются пользователю. Эмулятор проверяется `SDL_VIDEODRIVER=dummy`. Если удастся поставить `libmpv`, `mpv_backend` проверяется с `ao=null` на сгенерированных файлах.
 - Яндекс: тесты на фейковом клиенте (ошибки сети, 401, таймауты → офлайн без падения). Реальный токен здесь не используется.
-- Системные скрипты: `bash -n` и `shellcheck` (если есть), `systemd-analyze verify` для юнитов.
-- На железе, когда соберёшь: чек-лист в README — `systemd-analyze` (цель: звук ≤15 с), `vcgencmd measure_clock arm`, проверка LED, HDMI и BT, тест выключения и надписи.
+- Системные скрипты: `bash -n` и `shellcheck`, прогон с подменёнными командами, `systemd-analyze verify` для юнитов, разметка на образе карты (loop), `install.sh --dry-run` обеих фаз.
+- На железе, когда соберёшь: `player/CHECKLIST.md` — время до звука, частота, LED/HDMI/BT, оверлей, сторож, сдвиг ползунка, Wi-Fi и SSH, надпись после выключения, LBO, токен, откат обновления.
 
 ## Заметки по железу (попадут в README)
 

@@ -50,12 +50,18 @@ def width(text: str, fnt) -> int:
 
 VOWELS = set("аеёиоуыэюяaeiouy")
 _NO_LINE_START = set("ьъй")
+_STOPS = set("бгдкпт")          # stop + р starts a syllable: за-гру-жа-юсь, ме-тро
+
+
+def _onset(c1: str, c2: str) -> bool:
+    return c1 in _STOPS and c2 == "р"
 
 
 def hyphen_points(word: str) -> list[int]:
     """Where a word may break: both parts keep a vowel and two letters, no part
     starts with ь/ъ/й, a consonant stays with the vowel after it, and two
-    consonants after a vowel are not split from it (из-бран-ном, Испол-нители)."""
+    consonants after a vowel are not split from it (из-бран-ном, Испол-нители),
+    except a stop + р, which is never split and may start the line (Переза-гружаюсь)."""
     low = word.casefold()
     out = []
     for i in range(2, len(word) - 1):
@@ -67,8 +73,10 @@ def hyphen_points(word: str) -> list[int]:
         a, b = left[-1], right[0]
         if a not in VOWELS and b in VOWELS:            # C|V
             continue
+        if a not in VOWELS and _onset(a, b):           # з-аг|ру: keep «гр» together
+            continue
         if a in VOWELS and b not in VOWELS and len(right) > 1 and right[1] not in VOWELS \
-                and right[1] not in _NO_LINE_START:    # V|CC
+                and right[1] not in _NO_LINE_START and not _onset(b, right[1]):    # V|CC
             continue
         out.append(i)
     return out

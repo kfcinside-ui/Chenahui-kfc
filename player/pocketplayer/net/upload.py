@@ -52,3 +52,33 @@ class UploadMode:
     def close(self) -> None:
         self.system.ssh(False)
         self.hold_wifi(False)
+
+
+class ServiceMode:
+    """Maintenance boot: player-early already turned Wi-Fi and SSH on.
+
+    Keeps Wi-Fi up (the Yandex bursts must not switch it off) and shows the
+    address. It ends only by rebooting into normal mode.
+    """
+
+    def __init__(self, system, hold_wifi, now: float):
+        self.system = system
+        self.started = now
+        self.ip: str | None = None
+        self._next_poll = now
+        hold_wifi(True)
+        system.wifi(True)                   # no-op if already on; covers a PC run
+        system.ssh(True)
+
+    def poll(self, now: float) -> bool:
+        if now < self._next_poll:
+            return False
+        self._next_poll = now + POLL_S
+        before = self.ip
+        self.ip = self.system.ip_address()
+        return self.ip != before
+
+    def phase(self, now: float) -> str:
+        if self.ip:
+            return "ready"
+        return "nowifi" if now - self.started >= NOWIFI_AFTER_S else "connecting"

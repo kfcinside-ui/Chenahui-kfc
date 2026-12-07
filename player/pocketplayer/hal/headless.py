@@ -103,6 +103,8 @@ class FakeSystem(System):
         self.poweroff_ok = True
         self.connect_ok = True        # False: the radio is on but no network joins
         self.clients = 0              # established SSH connections
+        self.maint = False
+        self.maint_ok = True
 
     def poweroff(self) -> bool:
         self.calls.append(("poweroff",))
@@ -133,6 +135,19 @@ class FakeSystem(System):
     def timesync(self) -> bool:
         self.calls.append(("timesync",))
         return True
+
+    def reboot(self) -> bool:
+        self.calls.append(("reboot",))
+        return True
+
+    def maintenance(self) -> bool:
+        return self.maint
+
+    def set_maintenance(self, on: bool) -> bool:
+        self.calls.append(("maint", on))
+        if self.maint_ok:
+            self.maint = on
+        return self.maint_ok
 
 
 def make_headless(cfg=None) -> Hal:
