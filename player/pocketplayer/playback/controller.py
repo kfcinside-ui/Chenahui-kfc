@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 
 SLEEP_FADE_S = 30.0
 RESTART_THRESHOLD_S = 3.0
+CUE = ((0.25, 0.3), (0.25, 1.0), (0.25, 0.3))   # (seconds, level): two short dips
 
 
 class Player:
@@ -39,7 +40,10 @@ class Player:
         self.errors_in_row = 0
         self._loading: str | None = None
         self._next_path: str | None = None
-        self._fade = 1.0
+        self._fade = 1.0                    # sleep timer fade
+        self.gain = 1.0                     # set by the app (fade before power off)
+        self._cue_start: float | None = None
+        self._sent: float | None = None
 
     # -- state ------------------------------------------------------------------
 
@@ -165,7 +169,41 @@ class Player:
 
     def set_volume(self, v: float) -> None:
         self.volume = max(0.0, min(100.0, round(v)))
-        self.audio.set_volume(self.volume * self._fade)
+        self._apply_volume(self.clock())
+
+    def _cue_level(self, now: float) -> float:
+        if self._cue_start is None:
+            return 1.0
+        t = now - self._cue_start
+        for seconds, level in CUE:
+            if t < seconds:
+                return level
+            t -= seconds
+        self._cue_start = None
+        return 1.0
+
+    def _apply_volume(self, now: float) -> None:
+        """mpv volume = user volume x sleep fade x app gain x warning cue."""
+        out = self.volume * self._fade * self.gain * self._cue_level(now)
+        if self._sent is None or abs(out - self._sent) > 0.01:
+            self._sent = out
+            self.audio.set_volume(out)
+
+    def cue(self, now: float) -> bool:
+        """Dip the music twice so a warning is heard. Only while playing."""
+        if not self.playing:
+            return False
+        self._cue_start = now
+        self._apply_volume(now)
+        return True
+
+    @property
+    def cue_active(self) -> bool:
+        return self._cue_start is not None
+
+    def set_gain(self, k: float) -> None:
+        self.gain = max(0.0, min(1.0, k))
+        self._apply_volume(self.clock())
 
     def change_volume(self, clicks: int) -> None:
         self.set_volume(self.volume + clicks * self.volume_step)
@@ -177,7 +215,7 @@ class Player:
     def set_sleep(self, minutes: int | None) -> None:
         self.sleep_until = self.clock() + minutes * 60 if minutes else None
         self._fade = 1.0
-        self.set_volume(self.volume)
+        self._apply_volume(self.clock())
 
     def sleep_left(self, now: float) -> float | None:
         return None if self.sleep_until is None else max(0.0, self.sleep_until - now)
@@ -224,11 +262,10 @@ class Player:
                 self.audio.pause(True)
                 self._set_paused(True)
                 self._fade = 1.0
-                self.set_volume(self.volume)
                 self.on_change("sleep")
             elif left < SLEEP_FADE_S:
                 self._fade = left / SLEEP_FADE_S
-                self.audio.set_volume(self.volume * self._fade)
+        self._apply_volume(now)
         if (self.paused and not self.suspended and not self.finished and self.cfg.anti_click
                 and self.paused_since is not None and self.current is not None
                 and now - self.paused_since >= self.cfg.release_after_pause_s):

@@ -186,6 +186,14 @@ class PiSystem(System):
     def poweroff(self) -> bool:
         return self._ok("poweroff")
 
+    def stopping(self) -> bool:
+        try:
+            r = subprocess.run(["systemctl", "is-system-running"], capture_output=True, text=True,
+                               timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return r.stdout.strip() == "stopping"
+
     def wifi(self, on: bool) -> bool:
         return self._ok("wifi-on" if on else "wifi-off", timeout=40)
 

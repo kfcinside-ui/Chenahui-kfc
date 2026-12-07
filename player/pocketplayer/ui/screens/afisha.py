@@ -216,18 +216,35 @@ def letter(ch: str, inks) -> Image.Image:
     return P.screen(img, P.layer(m, inks[0]))
 
 
-def battery_low(soc: float, seconds_left: int | None) -> Image.Image:
+def battery_low(soc: float, seconds_left: int | None, reason: str = "battery") -> Image.Image:
+    """Warning: the giant percentage. Countdown: the giant seconds left
+    (after LBO the gauge can't be trusted, and seconds are what matters)."""
     img = P.canvas()
-    m = P.text_mask(f"{int(soc)}%", T.font(GIANT, 70), (-3, 70))
-    img = P.screen(img, P.layer(m, T.WARN))
-    d = ImageDraw.Draw(img)
     f = T.small(11)
     if seconds_left is None:
+        m = P.text_mask(f"{int(soc)}%", T.font(GIANT, 70), (-3, 70))
+        img = P.screen(img, P.layer(m, T.WARN))
+        d = ImageDraw.Draw(img)
         d.text((3, 98), "Пора зарядить", font=f, fill=T.TEXT, anchor="ls")
-    else:
-        d.text((3, 98), "Батарея села", font=f, fill=T.TEXT, anchor="ls")
-        d.text((3, 113), f"Выключаюсь через {seconds_left} с", font=f, fill=T.TEXT_DIM, anchor="ls")
+        return img
+    d = ImageDraw.Draw(img)
+    d.text((3, 14), "Батарея на пределе" if reason == "lbo" else "Батарея села", font=f,
+           fill=T.TEXT, anchor="ls")
+    d.text((3, 29), "выключаюсь через", font=T.small(10), fill=T.TEXT_DIM, anchor="ls")
+    m = P.text_mask(str(seconds_left), T.font(GIANT, 80), (-2, 104))
+    img = P.screen(img, P.layer(m, T.WARN))
+    d = ImageDraw.Draw(img)
+    d.text((3, 123), _seconds_word(seconds_left), font=T.small(10), fill=T.TEXT_DIM, anchor="ls")
     return img
+
+
+def _seconds_word(n: int) -> str:
+    n10, n100 = n % 10, n % 100
+    if n10 == 1 and n100 != 11:
+        return "секунда"
+    if 2 <= n10 <= 4 and not 12 <= n100 <= 14:
+        return "секунды"
+    return "секунд"
 
 
 def shutting_down() -> Image.Image:

@@ -166,3 +166,35 @@ def test_repeat_one_loops_track():
     r.pump()
     r.run(9)
     assert r.p.current.title == "T0" and r.p.playing
+
+
+def test_warning_cue_dips_twice_and_restores():
+    r = Rig()
+    r.p.set_volume(60)
+    r.p.play_items(items(1, dur=600), 0)
+    r.pump()
+    levels = [r.audio.volume]
+    assert r.p.cue(r.clock.t)
+    for _ in range(10):
+        levels.append(r.audio.volume)
+        r.run(0.1, step=0.1)
+    dips = sum(1 for a, b in zip(levels, levels[1:]) if b < a)
+    assert dips == 2 and min(levels) < 25
+    assert r.audio.volume == 60 and not r.p.cue_active
+
+
+def test_no_cue_while_paused():
+    r = Rig()
+    r.p.play_items(items(1, dur=600), 0)
+    r.pump()
+    r.p.toggle_pause()
+    assert not r.p.cue(r.clock.t)
+
+
+def test_gain_scales_output_but_not_user_volume():
+    r = Rig()
+    r.p.set_volume(80)
+    r.p.set_gain(0.5)
+    assert r.audio.volume == 40 and r.p.volume == 80
+    r.p.change_volume(1)
+    assert r.audio.volume == 41

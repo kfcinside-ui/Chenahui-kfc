@@ -79,8 +79,12 @@ class BatteryCfg:
     shutdown_soc: float = 5.0
     confirm_reads: int = 3
     lbo_hold_s: float = 2.0
-    countdown_s: float = 10.0
+    countdown_s: float = 10.0      # warning before powering off at shutdown_soc
+    lbo_countdown_s: float = 3.0   # LBO means the cell is about to cut out: be quick
     charging_crate: float = 0.5    # %/h above which we consider it charging
+    warn_rearm: float = 3.0        # a warning fires again only after SOC rose this much
+    warn_show_s: float = 4.0
+    warn_cue: bool = True          # dip the music twice so it is noticed in a pocket
 
 
 @dataclass

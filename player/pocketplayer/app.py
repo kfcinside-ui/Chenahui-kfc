@@ -7,20 +7,23 @@ Input path: raw edges -> ButtonMachine gestures -> wake/lock filters -> UI.
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import time
 
 from . import sdnotify
 from .events import (AudioEnded, AudioError, AudioStarted, BatteryUpdate, Btn, ComboLock, HoldEnd,
-                     HoldStart, InksReady, KnobStatus, KnobTurn, LongHold, Press, Quit, RawButton,
-                     ScanDone)
+                     HoldStart, InksReady, KnobStatus, KnobTurn, LongHold, LowBatteryPin, Press, Quit,
+                     RawButton, ScanDone)
 from .input.buttons import ButtonMachine
 from .input.poller import KnobPoller
 from .library import db
 from .library.browse import Library
 from .library.workers import CoverWorker, ScanWorker
 from .playback.controller import Player
-from .state import StateStore
+from .power.battery import BatteryPolicy, PowerOff, Warn
+from .power.monitor import PowerMonitor
+from .state import StateStore, write_clock
 from .ui import poster as P
 from .ui import theme as T
 from .ui.burnin import PixelShift
@@ -33,6 +36,7 @@ log = logging.getLogger(__name__)
 
 SAVE_EVERY_S = 30.0
 SHUTDOWN_FADE_S = 0.4
+COUNTDOWN_FADE_S = 3.0          # music fades out over the end of a low-battery countdown
 AUDIO_EVENTS = (AudioStarted, AudioEnded, AudioError)
 
 
@@ -44,6 +48,9 @@ class App:
         self.q: queue.Queue = queue.Queue()
         self.buttons = ButtonMachine(cfg.buttons)
         self.knob = KnobPoller(hal.knob, cfg.knob, self.post, clock)
+        self.policy = BatteryPolicy(cfg.battery)
+        self.power = PowerMonitor(hal.gauge, hal.lbo, self.post, clock,
+                                  gauge_period=cfg.battery.poll_s if hal.kind == "pi" else 2.0)
 
         self.db_path = cfg.state_dir / "library.db"
         self.con = db.connect(self.db_path)
@@ -82,9 +89,12 @@ class App:
         self._last_saved: dict | None = None
         self._next_save = 0.0
         self._shutdown_at: float | None = None
+        self._auto_off_at: float | None = None     # low-battery countdown deadline
+        self.auto_reason = ""
+        self._shown_left: int | None = None
+        self.quit_reason = ""
         self._wd_interval = sdnotify.watchdog_interval()
         self._next_wd = 0.0
-        self._next_battery = 0.0
 
     # -- plumbing -----------------------------------------------------------
 
@@ -110,6 +120,7 @@ class App:
         self.running = True
         self.hal.buttons.start(self._on_raw_button)
         self.knob.start()
+        self.power.start()
         self.covers.start()
         self.boot()
         sdnotify.notify("READY=1")
@@ -117,10 +128,16 @@ class App:
     def stop(self) -> None:
         self.running = False
         self.knob.stop()
+        self.power.stop()
         self.covers.stop()
         self.scanner.stop()
         if not self.halted:
             self.save(force=True)
+            if self.quit_reason == "sigterm" and self.hal.system.stopping():
+                # The system is going down (e.g. poweroff over SSH): leave a calm screen.
+                self.hal.display.wake()
+                self.hal.display.show(A.shutting_down())
+                self.hal.display.persist()
         self.audio.close()
 
     def step(self, max_wait: float) -> None:
@@ -155,6 +172,8 @@ class App:
             return self.hal.frame_interval
         if self.buttons.busy() or self._shutdown_at is not None:
             return 0.01
+        if self.player.cue_active or self._auto_off_at is not None:
+            return 0.02
         return 0.25
 
     def run(self) -> None:
@@ -181,6 +200,10 @@ class App:
 
     def gesture(self, g, now: float) -> None:
         if self.halted or self._shutdown_at is not None:
+            return
+        if self._auto_off_at is not None:              # nothing cancels it; a long hold just hurries it
+            if isinstance(g, LongHold):
+                self.request_shutdown()
             return
         b = getattr(g, "button", None)
         # Shutdown and the lock combo always work, asleep or locked.
@@ -226,6 +249,7 @@ class App:
 
     def handle(self, ev, now: float) -> None:
         if isinstance(ev, Quit):
+            self.quit_reason = ev.reason
             self.running = False
         elif self.halted:
             return
@@ -241,9 +265,14 @@ class App:
             self.magnet = ev.ok
             self.dirty = True
         elif isinstance(ev, BatteryUpdate):
-            if ev.reading != self.battery:
+            if ev.reading is not None and ev.reading != self.battery:
                 self.battery = ev.reading
                 self.dirty = True
+            self._power(self.policy.reading(ev.reading, ev.t), now)
+        elif isinstance(ev, LowBatteryPin):
+            if ev.low:
+                log.warning("LBO pin low")
+            self._power(self.policy.lbo(ev.low, ev.t), now)
         elif isinstance(ev, InksReady):
             self.library.set_inks(ev.album_key, ev.inks)
             self._inks.pop(ev.album_key, None)
@@ -253,6 +282,9 @@ class App:
 
     def _knob(self, clicks: int, now: float) -> None:
         if self._shutdown_at is not None:
+            return
+        if self._auto_off_at is not None:
+            self.player.change_volume(clicks)
             return
         if self.locked or not self.screen.on:
             self.player.change_volume(clicks)          # works blind and while locked
@@ -268,6 +300,38 @@ class App:
             return
         self.ui.knob(clicks, now, True)
         self.dirty = True
+
+    def _power(self, actions, now: float) -> None:
+        for a in actions:
+            if isinstance(a, Warn):
+                if self._auto_off_at is not None or self._shutdown_at is not None:
+                    continue
+                log.warning("battery low: %.1f %%", a.soc)
+                self._light(now)
+                self.ui.show("battery", now, self.cfg.battery.warn_show_s)
+                if self.cfg.battery.warn_cue:
+                    self.player.cue(now)
+            elif isinstance(a, PowerOff):
+                if self._shutdown_at is not None or self.halted:
+                    continue
+                deadline = now + a.countdown_s
+                if self._auto_off_at is None or deadline < self._auto_off_at:
+                    log.warning("powering off (%s) in %.0f s", a.reason, a.countdown_s)
+                    self._auto_off_at = deadline
+                    self.auto_reason = a.reason
+                self.ui.close_menu()
+                self.ui.show("battery", now, 1e18)
+                self._light(now)
+
+    def _light(self, now: float) -> None:
+        """Alerts light the screen without making the next press a wake-only one."""
+        self.screen.force_on(now)
+        self._wake()
+
+    def auto_off_left(self, now: float) -> int | None:
+        if self._auto_off_at is None:
+            return None
+        return max(0, math.ceil(self._auto_off_at - now))
 
     def _scan_done(self, ev: ScanDone, now: float) -> None:
         self.scanning = False
@@ -333,8 +397,9 @@ class App:
         self.ui.overlay = None
         self.screen.force_on(self.clock())
         self._wake()
+        self._auto_off_at = None
         if self.player.playing:
-            self.player.audio.set_volume(0)            # mpv ramps over its buffer; no click
+            self.player.set_gain(0.0)                  # mpv ramps over its buffer; no click
         self._shutdown_at = self.clock() + SHUTDOWN_FADE_S
         self.dirty = True
 
@@ -345,9 +410,13 @@ class App:
         self.hal.display.persist()
         self.halted = True
         self._shutdown_at = None
-        if not self.hal.system.poweroff() or self.hal.kind != "pi":
+        ok = self.hal.system.poweroff()
+        if self.hal.kind != "pi":
             # PC: nothing really powers off, so show the final screen ourselves.
             self.hal.display.show(A.safe_to_switch_off())
+        elif not ok:
+            log.error("poweroff failed")
+            self.hal.display.show(A.message("Не выключилось", "Всё сохранено, можно сдвигать ползунок"))
 
     def extra_root_entries(self) -> list:
         return []
@@ -390,6 +459,7 @@ class App:
         if force or snap != self._last_saved:
             self.state.save(snap)
             self._last_saved = snap
+        write_clock(self.cfg.state_dir / "clock")    # no RTC: the next boot starts from here
         self._next_save = self.clock() + SAVE_EVERY_S
 
     # -- time ---------------------------------------------------------------------------
@@ -400,9 +470,9 @@ class App:
             self._next_wd = now + self._wd_interval
         if self.halted:
             return
-        if now >= self._next_battery:
-            self._next_battery = now + (2.0 if self.hal.kind != "pi" else self.cfg.battery.poll_s)
-            self.post(BatteryUpdate(self.hal.gauge.read(), now))
+        self._power(self.policy.tick(now), now)
+        if self._auto_off_at is not None and self._shutdown_at is None:
+            self._countdown(now)
         if self._shutdown_at is not None:
             if now >= self._shutdown_at:
                 self._do_shutdown()
@@ -419,17 +489,32 @@ class App:
             if not self.ui.in_menu and sec != self._shown_second:
                 self._shown_second = sec
                 self.dirty = True
-            busy = self.buttons.busy() or (self.ui.overlay is not None and self.ui.overlay.kind == "hold")
+            busy = (self.buttons.busy() or self._auto_off_at is not None
+                    or (self.ui.overlay is not None and self.ui.overlay.kind == "hold"))
             if not busy and self.screen.update(now, self.player.playing, self.player.paused_since,
                                                self.ui.in_menu):
                 self.ui.close_menu()
                 self.ui.overlay = None
                 self.hal.display.sleep()
 
+    def _countdown(self, now: float) -> None:
+        left = self._auto_off_at - now
+        if left <= 0:
+            self.request_shutdown()
+            return
+        if self.player.playing:
+            self.player.set_gain(min(1.0, left / COUNTDOWN_FADE_S))
+        if not self.screen.on:
+            self._light(now)
+        shown = self.auto_off_left(now)
+        if shown != self._shown_left:
+            self._shown_left = shown
+            self.dirty = True
+
     def status(self, now: float) -> A.Status:
         b = self.battery
         return A.Status(battery=b.soc if b else None,
-                        charging=bool(b and b.crate > self.cfg.battery.charging_crate),
+                        charging=self.policy.charging(b),
                         locked=self.locked, sleep_left=self.player.sleep_left(now))
 
     def _maybe_render(self, now: float) -> None:

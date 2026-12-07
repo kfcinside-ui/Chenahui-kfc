@@ -92,6 +92,10 @@ class System(ABC):
     def timesync(self) -> bool:
         return False
 
+    def stopping(self) -> bool:
+        """True while the whole system is shutting down (not a plain service restart)."""
+        return False
+
 
 @dataclass
 class Hal:

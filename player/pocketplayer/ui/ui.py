@@ -25,7 +25,7 @@ class ListView:
 
 @dataclass
 class Overlay:
-    kind: str           # volume | toast | lock | unlock | letter | hold
+    kind: str           # volume | toast | lock | unlock | letter | hold | battery
     until: float
     title: str = ""
     sub: str = ""
@@ -103,7 +103,7 @@ class UI:
 
     def gesture(self, g, now: float) -> None:
         if isinstance(g, (Press, HoldStart)) and self.overlay \
-                and self.overlay.kind in ("toast", "volume", "letter", "lock", "unlock"):
+                and self.overlay.kind in ("toast", "volume", "letter", "lock", "unlock", "battery"):
             self.overlay = None
         if self.in_menu:
             self._menu_gesture(g, now)
@@ -180,6 +180,10 @@ class UI:
                 return A.lock_hint(inks, unlocking=o.kind == "unlock")
             if o.kind == "hold":
                 return A.hold_progress(o.title, self.app.hold_progress(now), T.WARN)
+            if o.kind == "battery":
+                b = self.app.battery
+                return A.battery_low(b.soc if b else 0, self.app.auto_off_left(now),
+                                     self.app.auto_reason)
             if o.kind == "letter" and self.in_menu:
                 view = self.stack[-1]
                 entries = view.node.entries()

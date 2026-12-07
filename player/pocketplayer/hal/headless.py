@@ -99,10 +99,15 @@ class FakeSystem(System):
         self.calls: list[tuple] = []
         self.wifi_on = False
         self.ssh_on = False
+        self.is_stopping = False
+        self.poweroff_ok = True
 
     def poweroff(self) -> bool:
         self.calls.append(("poweroff",))
-        return True
+        return self.poweroff_ok
+
+    def stopping(self) -> bool:
+        return self.is_stopping
 
     def wifi(self, on: bool) -> bool:
         self.calls.append(("wifi", on))

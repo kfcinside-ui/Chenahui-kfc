@@ -85,9 +85,11 @@ class Session:
         self.shots: list[tuple[str, Image.Image]] = []
         self.battery(64)
 
-    def battery(self, soc, crate=-4.0):
+    def battery(self, soc, crate=-4.0, reads=1):
         self.hal.gauge.set(soc, crate)
-        self.app._next_battery = 0
+        for _ in range(reads):
+            self.app.power.step(force_gauge=True)
+            self.run(0.05)
 
     def run(self, seconds, dt=0.02):
         end = self.clock.t + seconds
@@ -182,8 +184,10 @@ def scenario(s: Session) -> None:
     s.press(Btn.NEXT)
     s.run(150)
     s.battery(12, -6)
-    s.run(2.2)
-    s.shot("батарея 12 %")
+    s.run(0.3)
+    s.shot("предупреждение 12 %")
+    s.run(4.5)
+    s.shot("12 % в строке")
     s.battery(64, 30)
     s.run(2.2)
     s.wake()
@@ -214,6 +218,25 @@ def scenario(s: Session) -> None:
     s.shots.append(("выключаюсь", app.render(s.clock())))
     s.run(1)
     s.shots.append(("можно сдвигать", s.hal.display.image.copy()))
+
+
+def power_screens(out: list) -> None:
+    """Low-battery countdown and the LBO one."""
+    with tempfile.TemporaryDirectory() as tmp:
+        s = Session(Path(tmp))
+        s.run(0.1)
+        s.battery(4, reads=3)
+        s.run(3.1)
+        s.shot("отсчёт по 5 %")
+        out += s.shots
+    with tempfile.TemporaryDirectory() as tmp:
+        s = Session(Path(tmp))
+        s.run(0.1)
+        s.hal.lbo.low = True
+        s.app.power.step()
+        s.run(2.3)
+        s.shot("отсчёт по LBO")
+        out += s.shots
 
 
 def fast_scroll(out: list) -> None:
@@ -265,6 +288,7 @@ def main(out: Path) -> None:
         scenario(s)
         shots = s.shots
         s.app.stop()
+    power_screens(shots)
     fast_scroll(shots)
     for i, (name, img) in enumerate(shots):
         img.resize((512, 512), Image.NEAREST).save(out / f"{i:02d}.png")

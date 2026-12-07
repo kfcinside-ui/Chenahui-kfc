@@ -1,0 +1,80 @@
+#!/usr/bin/python3
+"""systemd-shutdown hook: leave «Можно сдвигать ползунок» on the OLED after halt.
+
+Installed to /usr/lib/systemd/system-shutdown/. systemd runs it at the very
+end of shutdown with "poweroff", "halt", "reboot" or "kexec" as the argument,
+after /data is unmounted, so it uses nothing but the read-only root: python3,
+spidev and lgpio from apt and a frame prepared at install time by
+`python -m pocketplayer.power.offscreen`.
+
+The panel was left initialised and lit by the player (luma persist), so
+only the picture is replaced. RST is never touched (it has a pull-up).
+Any problem means a silent exit: shutdown must never hang here.
+"""
+
+import os
+import sys
+
+FRAME = os.environ.get("PLAYER_OFF_FRAME", "/usr/local/share/pocketplayer/off.rgb565")
+SPI_BUS, SPI_DEVICE, SPI_HZ = 0, 0, 8_000_000
+GPIOCHIP, DC_PIN = 0, 25
+FRAME_BYTES = 128 * 128 * 2
+CHUNK = 4096
+
+
+def push(spi, set_dc, frame: bytes) -> None:
+    def command(cmd, *args):
+        set_dc(0)
+        spi.writebytes([cmd])
+        if args:
+            set_dc(1)
+            spi.writebytes(list(args))
+
+    command(0xAF)              # display on (in case the player had it asleep)
+    command(0x15, 0, 127)      # columns
+    command(0x75, 0, 127)      # rows
+    command(0x5C)              # write RAM
+    set_dc(1)
+    for i in range(0, len(frame), CHUNK):
+        spi.writebytes(list(frame[i:i + CHUNK]))
+
+
+def main(argv) -> int:
+    if len(argv) < 2 or argv[1] not in ("poweroff", "halt"):
+        return 0               # reboot: the player will draw again in a few seconds
+    try:
+        with open(FRAME, "rb") as f:
+            frame = f.read()
+    except OSError:
+        return 0
+    if len(frame) != FRAME_BYTES:
+        return 0
+    # lgpio keeps notification pipes in its working directory; / is read-only by now.
+    os.environ.setdefault("LG_WD", "/dev/shm")
+    try:
+        import lgpio
+        import spidev
+    except ImportError:
+        return 0
+    chip = spi = None
+    try:
+        chip = lgpio.gpiochip_open(GPIOCHIP)
+        lgpio.gpio_claim_output(chip, DC_PIN, 0)
+        spi = spidev.SpiDev()
+        spi.open(SPI_BUS, SPI_DEVICE)
+        spi.max_speed_hz = SPI_HZ
+        spi.mode = 0
+        push(spi, lambda v: lgpio.gpio_write(chip, DC_PIN, v), frame)
+    except Exception:
+        return 0
+    finally:
+        for close in (lambda: spi.close(), lambda: lgpio.gpiochip_close(chip)):
+            try:
+                close()
+            except Exception:
+                pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
