@@ -203,6 +203,12 @@ class LiveLyrics:
     PAUSE_AFTER_TOUCH = 3.0
     WINDOW = 8
     ALPHAS = (1.0, 0.82, 0.66, 0.5, 0.4)
+    ANCHOR = 0.34
+    SHARP_DP = 44
+    BLUR_STEP_DP = 40
+    BLUR_LEVELS = 5
+    BLUR_DP = 1.7
+    FADE_DP = 64
 
     @_t("LiveLyrics.__init__")
     def __init__(self, ctrl):
@@ -240,8 +246,10 @@ class LiveLyrics:
         self.lit_span = None
         self.edge_spans = []
         self.painted = None
-        self.blur_fx = None
+        self.blur_fx = {}
         self.near = set()
+        self.blur_rough = False
+        self.rough_at = 0.0
         try:
             from android.os import Build
             self.blur_ok = int(Build.VERSION.SDK_INT) >= 31
@@ -279,6 +287,17 @@ class LiveLyrics:
         box.setOrientation(1)
         sv.addView(box, flp(-1, -2))
         sv.setOnTouchListener(touch_listener(self.on_touch))
+        try:
+            from android.view import ViewOutlineProvider
+            sv.setOutlineProvider(ViewOutlineProvider.BOUNDS)
+            sv.setClipToOutline(True)
+        except Exception:
+            log_exc("live clip")
+        try:
+            sv.setVerticalFadingEdgeEnabled(True)
+            sv.setFadingEdgeLength(int(P(self.FADE_DP)))
+        except Exception:
+            log_exc("live fade")
         c.add_view(sv, flp(-1, -1))
         c.el["live"] = sv
         c.alphas["live"] = 0.0
@@ -290,8 +309,9 @@ class LiveLyrics:
         if self.blur_ok:
             try:
                 from android.graphics import RenderEffect, Shader
-                r = F(P(2.2))
-                self.blur_fx = RenderEffect.createBlurEffect(r, r, Shader.TileMode.DECAL)
+                for lvl in range(1, self.BLUR_LEVELS + 1):
+                    r = F(P(self.BLUR_DP * lvl))
+                    self.blur_fx[lvl] = RenderEffect.createBlurEffect(r, r, Shader.TileMode.DECAL)
             except Exception:
                 self.blur_ok = False
                 log_exc("live blur")
@@ -383,7 +403,7 @@ class LiveLyrics:
         h = int(self.sv.getHeight())
         if h > 0 and h != self.pad_h:
             self.pad_h = h
-            self.box.setPadding(0, int(h * 0.28), 0, int(h * 0.62))
+            self.box.setPadding(0, int(h * self.ANCHOR), 0, int(h * (0.94 - self.ANCHOR)))
             self.scroll_pending = True
         self.recolor()
 
@@ -492,6 +512,7 @@ class LiveLyrics:
         self.active = -2
         self.painted = None
         self.near = set()
+        self.blur_rough = False
         self.made = 0
         self.sig = None
         self.trans_key = None
@@ -810,6 +831,9 @@ class LiveLyrics:
                 self.unpaint(self.painted)
             self.restyle()
             self.scroll_pending = True
+        if self.blur_rough and not self.free and time.time() >= self.rough_at:
+            self.rough_at = time.time() + 0.2
+            self.restyle()
         if self.scroll_pending and not self.free and self.scroll_to_active():
             self.scroll_pending = False
         nxt = self.starts[idx + 1] if idx + 1 < len(self.starts) else None
@@ -915,6 +939,7 @@ class LiveLyrics:
         else:
             lo, hi = max(0, idx - self.WINDOW - 1), min(n, idx + self.WINDOW + 2)
         last = len(self.ALPHAS) - 1
+        levels = self.blur_levels(lo, hi, idx)
         near = set()
         for i in range(lo, hi):
             ln = self.lines[i]
@@ -923,32 +948,79 @@ class LiveLyrics:
             d = min(abs(i - idx), last) if idx >= 0 else last
             if d < last:
                 near.add(i)
-            style = (d, self.free)
+            style = (d, self.free, levels.get(i, self.BLUR_LEVELS))
             if style == ln["style"]:
                 continue
             ln["style"] = style
-            self.style_line(ln, d, self.free)
+            self.style_line(ln, d, self.free, style[2])
         for i in self.near - near:
             if lo <= i < hi or i >= n or self.lines[i]["view"] is None:
                 continue
             ln = self.lines[i]
-            ln["style"] = (last, self.free)
-            self.style_line(ln, last, self.free)
+            ln["style"] = (last, self.free, self.BLUR_LEVELS)
+            self.style_line(ln, last, self.free, self.BLUR_LEVELS)
         self.near = near
 
+    @_t("LiveLyrics.blur_levels")
+    def blur_levels(self, lo, hi, idx):
+        """Blur by distance on screen from the current line: a sharp band around it, then stronger and
+        stronger towards the edges. Measured in pixels, so long wrapped lines count for what they take."""
+        self.blur_rough = False
+        if not self.blur_ok:
+            return {}
+        a = idx if 0 <= idx < len(self.lines) else 0
+        k = a
+        while k > 0 and self.lines[k]["kind"] == "gap":
+            k -= 1
+        if self.lines[k]["kind"] == "gap":
+            k = a
+            while k < len(self.lines) - 1 and self.lines[k]["kind"] == "gap":
+                k += 1
+        a = k
+        sharp, step = float(P(self.SHARP_DP)), float(P(self.BLUR_STEP_DP))
+        guess = float(P(self.TEXT_SP + 30))
+        box = {}
+        for i in set(range(lo, hi)) | {a}:
+            tv = self.lines[i]["view"]
+            try:
+                if tv is not None and bool(tv.isLaidOut()):
+                    top = int(tv.getTop())
+                    box[i] = (top, top + int(tv.getHeight()))
+            except Exception:
+                _dexc("LiveLyrics.blur_levels")
+        out = {}
+        for i in range(lo, hi):
+            ln = self.lines[i]
+            if ln["kind"] == "gap" or ln["view"] is None:
+                continue
+            if i == a:
+                out[i] = 0
+                continue
+            if i in box and a in box:
+                (t0, b0), (t1, b1) = box[a], box[i]
+                gap = float(t1 - b0) if t1 >= b0 else float(t0 - b1)
+            else:
+                self.blur_rough = True
+                gap = (abs(i - a) - 1) * guess
+            if gap < sharp:
+                out[i] = 0
+            else:
+                out[i] = min(self.BLUR_LEVELS, 1 + int((gap - sharp) / step))
+        return out
+
     @_t("LiveLyrics.style_line")
-    def style_line(self, ln, d, free):
-        """Scale and alpha animate natively. Blur has two states only (the two nearest lines sharp, the rest
-        blurred), so a line change flips it on two lines instead of re-rendering six layers."""
+    def style_line(self, ln, d, free, lvl):
+        """Scale and alpha animate natively. Blur takes one of a few prepared effects, so a line change only
+        swaps the effect on the lines whose level changed."""
         tv = ln["view"]
         sc = 1.0 if d == 0 else 0.94
         tv.animate().scaleX(F(sc)).scaleY(F(sc)).alpha(F(self.ALPHAS[d])).setDuration(jlong(380)).start()
         if self.blur_ok:
-            want = (not free) and d >= 2
-            if ln.get("blur", False) != want:
+            want = 0 if free else int(lvl)
+            if ln.get("blur", 0) != want:
                 ln["blur"] = want
                 try:
-                    tv.setRenderEffect(self.blur_fx if want else None)
+                    tv.setRenderEffect(self.blur_fx.get(want) if want > 0 else None)
                 except Exception:
                     self.blur_ok = False
                     log_exc("live blur")
@@ -975,7 +1047,7 @@ class LiveLyrics:
             view = self.lines[idx]["view"]
             if view is None or int(view.getHeight()) <= 0 or int(self.sv.getHeight()) <= 0:
                 return False
-            target = int(view.getTop()) - int(int(self.sv.getHeight()) * 0.28)
+            target = int(view.getTop()) - int(int(self.sv.getHeight()) * self.ANCHOR)
         else:
             return True
         max_scroll = max(0, int(self.box.getHeight()) - int(self.sv.getHeight()))
