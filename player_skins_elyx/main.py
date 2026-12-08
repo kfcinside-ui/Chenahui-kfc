@@ -153,6 +153,7 @@ class PlayerSkinsPlugin(BasePlugin):
         self.playlists = Store(os.path.join(base, "playlists.json"), [])
         self.saved = Store(os.path.join(base, "saved.json"), {})
         self.waves = Store(os.path.join(base, "waves.json"), {})
+        self.tempos = Store(os.path.join(base, "tempos.json"), {})
         self.photos = ArtistPhotos(os.path.join(base, "artists"))
         self.timer = SleepTimer(self)
         log("load: version %s, style=%s, theme=%s" % (VERSION, self.style(), self.get_setting("theme", 0)))
@@ -263,6 +264,7 @@ class PlayerSkinsPlugin(BasePlugin):
         if style == STYLE_SPOTIFY:
             items.append(Switch(key="swipe_lyrics", text=T("swipe"), subtext=T("swipe_sub"), default=True))
             items.append(Switch(key="spicy_lyrics", text=T("spicy"), subtext=T("spicy_sub"), default=True))
+            items.append(Switch(key="lyrics_motion", text=T("motion"), subtext=T("motion_sub"), default=True))
         pl_cnt = len(self.playlists.data) if hasattr(self, "playlists") and isinstance(self.playlists.data, list) else 0
         items.append(Text(text=T("pl_cfg") % pl_cnt, icon="msg_add", subtext=T("pl_cfg_sub"),
                           create_sub_fragment=self._playlists_page))

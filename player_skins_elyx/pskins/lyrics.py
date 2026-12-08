@@ -26,6 +26,7 @@ from .media import *  # noqa
 from .services import *  # noqa
 from .widgets import *  # noqa
 from .skin_base import *  # noqa
+from .tempo import *  # noqa
 
 
 # ---------------------------------------------------------------- live lyrics (Spotify)
@@ -209,6 +210,12 @@ class LiveLyrics:
     BLUR_LEVELS = 5
     BLUR_DP = 1.7
     FADE_DP = 64
+    SHAKE_BPM = 130.0
+    SHAKE_STRENGTH = 6.5
+    SWAY_X_DP, SWAY_Y_DP, SWAY_DEG = 2.6, 2.0, 0.35
+    SWAY_BEATS = (7.0, 5.5, 9.0)
+    KICK_DP = 3.5
+    KICK_SIDE_DP = 1.2
 
     @_t("LiveLyrics.__init__")
     def __init__(self, ctrl):
@@ -250,6 +257,18 @@ class LiveLyrics:
         self.near = set()
         self.blur_rough = False
         self.rough_at = 0.0
+        self.motion_cache = (0.0, True)
+        self.tempo_key = None
+        self.tempo_at = 0.0
+        self.tempo_jobs = set()
+        self.grid = None
+        self.shake = False
+        self.sway = []
+        self.sway_bpm = None
+        self.sway_paused = False
+        self.sway_at = 0.0
+        self.last_beat = None
+        self.kick_side = 1
         try:
             from android.os import Build
             self.blur_ok = int(Build.VERSION.SDK_INT) >= 31
@@ -355,6 +374,7 @@ class LiveLyrics:
                 self.start_bg()
             else:
                 self.stop_bg()
+                self.stop_motion()
         self.keep_original(self.vis > 0.0 and bool(self.lines))
         if self.vis > 0.0:
             self.kick()
@@ -382,6 +402,7 @@ class LiveLyrics:
     @_t("LiveLyrics.active_changed")
     def active_changed(self, active):
         if not active:
+            self.stop_motion()
             self.stop_tick()
             self.vis = 0.0
             self.trans_key = None
@@ -391,6 +412,7 @@ class LiveLyrics:
 
     @_t("LiveLyrics.release")
     def release(self):
+        self.stop_motion()
         self.stop_tick()
         self.vis = 0.0
         self.stop_bg()
@@ -820,7 +842,11 @@ class LiveLyrics:
             self.restyle()
             self.scroll_pending = True
         if not self.synced:
-            return 250
+            if not self.motion_enabled():
+                self.stop_motion()
+                return 250
+            pos, paused = self.position()
+            return self.motion(pos, paused, 250 if paused and not building else (16 if building else 250))
         pos, paused = self.position()
         if pos is None:
             return 250
@@ -847,7 +873,195 @@ class LiveLyrics:
                 self.paint(ln, p)
                 if p < 1.0 and not paused:
                     wait = min(wait, self.next_wake(ln, pos))
-        return 250 if paused and not building else wait
+        wait = 250 if paused and not building else wait
+        if self.motion_enabled():
+            wait = self.motion(pos, paused, wait)
+        else:
+            self.stop_motion()
+        return wait
+
+    # ---- motion: a handheld sway at the tempo, and a light kick on every beat of fast tracks
+    @_t("LiveLyrics.motion_enabled")
+    def motion_enabled(self):
+        ts, on = self.motion_cache
+        now = time.time()
+        if now - ts > 1.0:
+            on = bool(self.c.p.get_setting("lyrics_motion", True))
+            self.motion_cache = (now, on)
+        return on
+
+    @_t("LiveLyrics.motion", True)
+    def motion(self, pos, paused, wait):
+        """Runs from the frame; returns the sleep, shortened so the next beat is not missed."""
+        now = time.time()
+        if now >= self.tempo_at:
+            self.tempo_at = now + 1.0
+            self.check_track()
+        if pos is None:
+            return wait
+        if not self.sway and now >= self.sway_at:
+            self.start_sway(self.grid.bpm if self.grid else None)
+        if paused != self.sway_paused:
+            self.sway_paused = paused
+            for an in self.sway:
+                try:
+                    if paused:
+                        an.pause()
+                    else:
+                        an.resume()
+                except Exception:
+                    _dexc("LiveLyrics.motion:pause")
+        g = self.grid
+        if not g or not self.shake or paused:
+            return wait
+        t = pos / 1000.0
+        nb = g.next_beat(t - 0.06)
+        if nb <= t + 0.008:
+            if nb != self.last_beat:
+                self.last_beat = nb
+                if not self.free:
+                    self.kick_beat()
+            nb = g.next_beat(t + 0.009)
+        return max(8, min(wait, (nb - t) * 1000.0 / max(0.25, self.speed) + 1))
+
+    @_t("LiveLyrics.kick_beat", True)
+    def kick_beat(self):
+        box = self.box
+        try:
+            from android.view.animation import DecelerateInterpolator
+            self.kick_side = -self.kick_side
+            box.animate().cancel()
+            box.setTranslationY(F(P(self.KICK_DP)))
+            box.setTranslationX(F(P(self.KICK_SIDE_DP) * self.kick_side))
+            box.animate().translationY(F(0)).translationX(F(0)).setDuration(jlong(190)) \
+                .setInterpolator(DecelerateInterpolator(F(1.6))).start()
+        except Exception:
+            log_exc("live kick")
+
+    @_t("LiveLyrics.start_sway")
+    def start_sway(self, bpm):
+        """Three slow native animators on the list (sideways, up-down, a hair of turn) with periods that do
+        not line up, so it drifts like a camera in hand. Periods follow the tempo; nothing runs in Python."""
+        self.cancel_sway(False)
+        try:
+            from android.animation import ObjectAnimator, ValueAnimator
+            from android.view.animation import AccelerateDecelerateInterpolator
+            beat = 60.0 / max(70.0, min(150.0, float(bpm or 100.0)))
+            sv = self.sv
+            parts = (("translationX", float(P(self.SWAY_X_DP))), ("translationY", float(P(self.SWAY_Y_DP))),
+                     ("rotation", self.SWAY_DEG))
+            anims = []
+            for (prop, amp), beats in zip(parts, self.SWAY_BEATS):
+                ms = int(beat * beats * 1000)
+                an = ObjectAnimator.ofFloat(sv, prop, jarray(jfloat)([-amp, amp]))
+                an.setDuration(jlong(ms))
+                an.setRepeatCount(ValueAnimator.INFINITE)
+                an.setRepeatMode(ValueAnimator.REVERSE)
+                an.setInterpolator(AccelerateDecelerateInterpolator())
+                an.start()
+                an.setCurrentPlayTime(jlong(ms // 2))
+                anims.append(an)
+            self.sway = anims
+            self.sway_bpm = bpm
+            self.sway_paused = False
+        except Exception:
+            self.sway_at = time.time() + 5.0
+            log_exc("live sway")
+
+    @_t("LiveLyrics.cancel_sway")
+    def cancel_sway(self, settle=True):
+        for an in self.sway:
+            try:
+                an.cancel()
+            except Exception:
+                _dexc("LiveLyrics.cancel_sway")
+        self.sway = []
+        self.sway_bpm = None
+        if settle:
+            try:
+                self.sv.animate().translationX(F(0)).translationY(F(0)).rotation(F(0)).setDuration(jlong(450)).start()
+            except Exception:
+                _dexc("LiveLyrics.cancel_sway:settle")
+
+    @_t("LiveLyrics.stop_motion")
+    def stop_motion(self):
+        if self.sway:
+            self.cancel_sway(True)
+        self.last_beat = None
+
+    @_t("LiveLyrics.check_track")
+    def check_track(self):
+        """Finds the tempo of the track that plays: from the saved ones, else decoded in the background
+        once the file is fully on the device."""
+        mo = playing()
+        if mo is None:
+            return
+        try:
+            key = "%s|%s|%d" % (str(mo.getMusicAuthor() or ""), str(mo.getMusicTitle() or ""), int(float(mo.getDuration())))
+        except Exception:
+            return
+        if key != self.tempo_key:
+            self.tempo_key = key
+            self.grid = None
+            self.shake = False
+            self.last_beat = None
+            store = getattr(self.c.p, "tempos", None)
+            res = store.data.get(key) if store is not None else None
+            if res:
+                self.set_grid(res)
+            elif self.sway:
+                self.cancel_sway(True)
+                self.sway_at = time.time() + 0.5
+        if self.grid is not None or key in self.tempo_jobs:
+            return
+        try:
+            f = find_class(PLAYER_ACTIONS).getLocalFile(mo)
+            if f is None or not bool(f.exists()) or int(f.length()) <= 0:
+                return
+            size = int(mo.getSize())
+            if size > 0 and int(f.length()) < size:
+                return
+            path = str(f.getAbsolutePath())
+        except Exception:
+            _dexc("LiveLyrics.check_track:path")
+            return
+        self.tempo_jobs.add(key)
+        _DThread(target=self.tempo_job, args=(key, path), name="PlayerSkins-tempo", daemon=True).start()
+
+    @_t("LiveLyrics.tempo_job")
+    def tempo_job(self, key, path):
+        res = None
+        try:
+            res = track_tempo(path)
+        except Exception:
+            log_exc("tempo")
+        store = getattr(self.c.p, "tempos", None)
+        if store is not None:
+            store.data[key] = res or {"bpm": 0}
+            if len(store.data) > 400:
+                for old in list(store.data.keys())[:80]:
+                    store.data.pop(old, None)
+            store.save()
+
+        def apply():
+            if self.tempo_key == key:
+                self.set_grid(res or {"bpm": 0})
+        ui(apply)
+
+    @_t("LiveLyrics.set_grid")
+    def set_grid(self, res):
+        try:
+            grid = BeatGrid(res) if res and float(res.get("bpm", 0)) > 0 and res.get("anchors") else None
+        except Exception:
+            log_exc("beat grid")
+            grid = None
+        self.grid = grid if grid is not None else False
+        if grid is None:
+            return
+        self.shake = grid.bpm >= self.SHAKE_BPM and grid.strength >= self.SHAKE_STRENGTH
+        if self.sway:
+            self.cancel_sway(True)
+            self.sway_at = time.time() + 0.5
 
     @_t("LiveLyrics.paint", True)
     def paint(self, ln, p):
