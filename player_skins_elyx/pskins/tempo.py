@@ -15,6 +15,9 @@ LOW_W, FULL_W = 1.0, 0.5
 LOW_C, FULL_C = 1.0, 0.3
 DOUBLE_AT = 0.6
 DOUBLE_MAX = 185.0
+HALVE_FROM = 125.0
+HALVE_AT = 0.5
+TEMPO_V = 2
 WINDOWS = 8
 WINDOW_S = 8.0
 
@@ -148,8 +151,15 @@ def analyze(windows):
     T = pick_period(envs)
     if T is None:
         return None
-    if mid_ratio(envs, [e[1] for _, e in both], T) >= DOUBLE_AT and 60.0 * FPS / (T / 2.0) <= DOUBLE_MAX:
+    lows = [e[1] for _, e in both]
+    doubled = halved = False
+    mid = mid_ratio(envs, lows, T)
+    if mid >= DOUBLE_AT and 60.0 * FPS / (T / 2.0) <= DOUBLE_MAX:
         T = T / 2.0
+        doubled = True
+    elif 60.0 * FPS / T >= HALVE_FROM and mid_ratio(envs, lows, 2.0 * T) < HALVE_AT:
+        T = 2.0 * T
+        halved = True
     anchors, strength = [], []
     for t0, (o, _) in both:
         Tw = refine_period(o, T)
@@ -157,8 +167,9 @@ def analyze(windows):
         mean = sum(o) / len(o)
         strength.append(sc / mean if mean > 0 else 0.0)
         anchors.append((round(t0 + ph / FPS, 3), round(Tw / FPS, 5)))
-    return {"bpm": round(60.0 * FPS / T, 2), "anchors": anchors,
-            "strength": round(sum(strength) / len(strength), 2)}
+    return {"bpm": round(60.0 * FPS / T, 2), "anchors": anchors, "v": TEMPO_V,
+            "strength": round(sum(strength) / len(strength), 2), "mid": round(mid, 3),
+            "doubled": doubled, "halved": halved}
 
 
 class BeatGrid:
@@ -168,6 +179,8 @@ class BeatGrid:
     def __init__(self, res):
         self.bpm = float(res["bpm"])
         self.strength = float(res.get("strength", 0.0))
+        self.doubled = bool(res.get("doubled", False))
+        self.mid = float(res.get("mid", 0.0))
         period = 60.0 / self.bpm
         a = sorted((float(b), float(p)) for b, p in res["anchors"])
         segs = []
@@ -307,6 +320,7 @@ def track_tempo(path):
 __all__ = [
     'analyze',
     'BeatGrid',
+    'TEMPO_V',
     'decode_windows',
     'track_tempo',
     'window_starts',

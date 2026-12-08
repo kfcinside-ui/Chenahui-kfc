@@ -211,7 +211,8 @@ class LiveLyrics:
     BLUR_DP = 1.7
     FADE_DP = 64
     SHAKE_BPM = 130.0
-    SHAKE_STRENGTH = 6.5
+    SHAKE_STRENGTH = 7.0
+    SHAKE_DOUBLED_MID = 0.85
     SWAY_X_DP, SWAY_Y_DP, SWAY_DEG = 2.6, 2.0, 0.35
     SWAY_BEATS = (7.0, 5.5, 9.0)
     KICK_DP = 3.5
@@ -1007,6 +1008,8 @@ class LiveLyrics:
             self.last_beat = None
             store = getattr(self.c.p, "tempos", None)
             res = store.data.get(key) if store is not None else None
+            if res and res.get("v") != TEMPO_V:
+                res = None
             if res:
                 self.set_grid(res)
             elif self.sway:
@@ -1037,7 +1040,7 @@ class LiveLyrics:
             log_exc("tempo")
         store = getattr(self.c.p, "tempos", None)
         if store is not None:
-            store.data[key] = res or {"bpm": 0}
+            store.data[key] = res or {"bpm": 0, "v": TEMPO_V}
             if len(store.data) > 400:
                 for old in list(store.data.keys())[:80]:
                     store.data.pop(old, None)
@@ -1058,7 +1061,10 @@ class LiveLyrics:
         self.grid = grid if grid is not None else False
         if grid is None:
             return
-        self.shake = grid.bpm >= self.SHAKE_BPM and grid.strength >= self.SHAKE_STRENGTH
+        self.shake = (grid.bpm >= self.SHAKE_BPM and grid.strength >= self.SHAKE_STRENGTH
+                      and (not grid.doubled or grid.mid >= self.SHAKE_DOUBLED_MID))
+        log("tempo %.1f bpm, strength %.1f%s -> %s" % (grid.bpm, grid.strength, " (doubled)" if grid.doubled else "",
+                                                     "beat kicks" if self.shake else "sway only"))
         if self.sway:
             self.cancel_sway(True)
             self.sway_at = time.time() + 0.5
