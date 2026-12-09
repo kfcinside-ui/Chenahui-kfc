@@ -1,8 +1,8 @@
 __id__ = "various_lyrics_providers"
 __name__ = "Тексты из разных источников · Various Lyrics Providers"
-__description__ = "Подставляет текст песни в плеер exteraGram, когда у трека нет своего текста и встроенный поиск ничего не нашёл.\n\nИсточники, которых нет в клиенте:\n• Яндекс Музыка — текст под ход песни (нужен ваш токен)\n• KuGou — текст под ход песни, много зарубежной музыки\n• Genius — обычный текст\n• lyrics.ovh — обычный текст, запасной источник\n\nЕсть и в exteraGram, поэтому в плагине выключены по умолчанию:\n• LRCLIB\n• NetEase Cloud Music\n• Apple Music через Binimum\n• текст, вшитый в mp3 / flac\nLRCLIB, NetEase и Apple Music плагин всё равно спрашивает для sped up / slowed и ремиксов — этого в клиенте нет.\n\nВозможности:\n• Название чистится от «(Official Video)», «[Lyrics]», Spotify-id и подобного; транслит («Korol i Shut») и трек без исполнителя («Kendrick Lamar Bitch, Don't Kill My Vibe») узнаются\n• Sped up / slowed и другие версии трека получают тайминги оригинала с подгонкой; у эдитов и ремиксов без своего текста берётся текст оригинала\n• Обычный текст получает примерные тайминги по длине строк и громкости трека\n• Настройки → «Текущий трек»: выбрать другой текст, сдвинуть тайминги или разметить строки вручную по ходу песни\n• Все серверы опрашиваются параллельно; если текста нет нигде, на странице «Текст не найден» видно время ответа каждого сервера и кто не ответил\n• Найденные тексты сохраняются, повторно сеть не нужна\n\n———\n\nFills in lyrics in the exteraGram player when a track has none of its own and the built-in search found nothing.\n\nSources the app does not have:\n• Yandex Music — time-synced (needs your token)\n• KuGou — time-synced, lots of international music\n• Genius — plain lyrics\n• lyrics.ovh — plain lyrics, fallback\n\nAlso built into exteraGram, so off by default here:\n• LRCLIB\n• NetEase Cloud Music\n• Apple Music via Binimum\n• lyrics embedded in mp3 / flac\nLRCLIB, NetEase and Apple Music are still asked for sped up / slowed tracks and remixes — the app does not do that.\n\nFeatures:\n• Titles are cleaned of «(Official Video)», «[Lyrics]», Spotify ids etc.; transliterated names and tracks with no artist tag are recognised\n• Sped up / slowed and other versions get the original's timings, adjusted; edits and remixes with no lyrics of their own get the original's words\n• Plain lyrics get approximate timings from line lengths and the track's loudness\n• Settings → «Current track»: pick other lyrics, shift the timings or time the lines by hand while the song plays\n• Every server is asked in parallel; when nothing is found, the «Lyrics not found» page shows each server's response time and which ones timed out\n• Found lyrics are cached"
+__description__ = "Подставляет текст песни в плеер exteraGram, когда у трека нет своего текста и встроенный поиск ничего не нашёл.\n\nИсточники, которых нет в клиенте:\n• Яндекс Музыка — текст под ход песни (нужен ваш токен)\n• KuGou — текст под ход песни, много зарубежной музыки\n• Genius — обычный текст\n• lyrics.ovh — обычный текст, запасной источник\n\nЕсть и в exteraGram, поэтому в плагине выключены по умолчанию:\n• LRCLIB\n• NetEase Cloud Music\n• Apple Music через Binimum\n• текст, вшитый в mp3 / flac\nLRCLIB, NetEase и Apple Music плагин всё равно спрашивает для sped up / slowed и ремиксов — этого в клиенте нет.\n\nВозможности:\n• Название чистится от «(Official Video)», «[Lyrics]», Spotify-id и подобного; транслит («Korol i Shut») и трек без исполнителя («Kendrick Lamar Bitch, Don't Kill My Vibe») узнаются\n• Sped up / slowed и другие версии трека получают тайминги оригинала с подгонкой; у эдитов и ремиксов без своего текста берётся текст оригинала\n• Обычный текст получает примерные тайминги по длине строк и громкости трека\n• Настройки → «Текущий трек»: выбрать другой текст, сдвинуть тайминги или разметить строки вручную по ходу песни\n• Все серверы опрашиваются параллельно; пока текст ищется, под индикатором загрузки идёт секундомер каждого сайта (можно выключить), на странице «Текст не найден» он виден всегда\n• Найденные тексты сохраняются, повторно сеть не нужна\n\n———\n\nFills in lyrics in the exteraGram player when a track has none of its own and the built-in search found nothing.\n\nSources the app does not have:\n• Yandex Music — time-synced (needs your token)\n• KuGou — time-synced, lots of international music\n• Genius — plain lyrics\n• lyrics.ovh — plain lyrics, fallback\n\nAlso built into exteraGram, so off by default here:\n• LRCLIB\n• NetEase Cloud Music\n• Apple Music via Binimum\n• lyrics embedded in mp3 / flac\nLRCLIB, NetEase and Apple Music are still asked for sped up / slowed tracks and remixes — the app does not do that.\n\nFeatures:\n• Titles are cleaned of «(Official Video)», «[Lyrics]», Spotify ids etc.; transliterated names and tracks with no artist tag are recognised\n• Sped up / slowed and other versions get the original's timings, adjusted; edits and remixes with no lyrics of their own get the original's words\n• Plain lyrics get approximate timings from line lengths and the track's loudness\n• Settings → «Current track»: pick other lyrics, shift the timings or time the lines by hand while the song plays\n• Every server is asked in parallel; while lyrics load, a stopwatch per site runs under the loading indicator (can be turned off), and the «Lyrics not found» page always shows it\n• Found lyrics are cached"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=13.1.1"
 __sdk_version__ = ">=1.4.6.1"
@@ -45,7 +45,7 @@ DUR_SLACK = 4.0         # seconds a synced source may differ from the playing fi
 VERSION_SLACK = 20.0    # another cut of the same song (remaster, single): timings kept as they are, marked approximate
 SPEED_MIN, SPEED_MAX = 0.6, 1.5   # sped up / slowed: the original's timings are stretched by the length ratio
 SOURCE_NAMES = {"file": "Файл трека", "lrclib": "LRCLIB", "yandex": "Яндекс Музыка", "netease": "NetEase", "kugou": "KuGou",
-                "ovh": "lyrics.ovh", "genius": "Genius", "apple": "Apple Music"}
+                "ovh": "lyrics.ovh", "genius": "Genius", "apple": "Apple Music", "original": "Оригинал трека"}
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 STATE_LOADED = 3
 POLL_MS = 400
@@ -57,6 +57,8 @@ OFFSET_STEP = 500
 NET_TIMEOUT = (5, 12)     # connect, read: a server that keeps silent longer is marked «timeout»
 PAGE_TIMEOUT = (5, 15)
 FIND_DEADLINE = 25.0     # the whole lookup of one track
+TICK_MS = 100            # the per-site stopwatches are redrawn ten times a second
+TICK_MAX = 120.0         # and not longer than this after the lookup started
 ORIGINAL_WAIT = 90.0     # the original of an edit / remix, looked up alongside (two lookups in a row at most)
 CLIENT_SOURCES = ("lrclib", "apple", "netease")   # exteraGram has them too: off by default, still asked
                                                    # for sped up / slowed tracks and the originals of remixes
@@ -145,6 +147,13 @@ EN = {
     "Разметка отменена": "Timing cancelled",
     "размечен вручную": "timed by hand",
     "Размечено строк: %d из %d": "Lines timed: %d of %d",
+    "ответил": "answered",
+    "текст найден": "lyrics found",
+    "не понадобился": "not needed",
+    "Оригинал трека": "Original song",
+    "Секундомер серверов при загрузке": "Server stopwatch while loading",
+    "Время ответа каждого сайта под индикатором загрузки текста. На странице «Текст не найден» оно видно всегда":
+        "Each site's response time under the lyrics loading indicator. It is always shown on the «Lyrics not found» page",
 }
 
 
@@ -1274,6 +1283,7 @@ def title_owner(s, title):
 
 
 REPORT_TAG = "various_lyrics_report"
+LIVE_TAG = "various_lyrics_live"
 
 
 def fmt_ms(ms):
@@ -1284,12 +1294,69 @@ def fmt_ms(ms):
 
 
 def report_label(name, ms, kind, detail):
+    """One server row. kind: run (still asking), answered, found, skipped (not needed any more), ok (no lyrics),
+    timeout, error. `detail`: the HTTP code of an error, the source of the original's lyrics."""
     src = tl(SOURCE_NAMES.get(name, name))
+    if detail and name == "original":
+        src = "%s · %s" % (src, tl(SOURCE_NAMES.get(detail, detail)))
     if kind == "timeout":
         return "%s · %s" % (src, tl("таймаут"))
     if kind == "error":
         return "%s · %s" % (src, (tl("ошибка") + " " + detail).strip())
+    if kind == "run":
+        return "%s · %s…" % (src, fmt_ms(ms))
+    if kind == "answered":
+        return "%s · %s · %s" % (src, fmt_ms(ms), tl("ответил"))
+    if kind == "found":
+        return "✓ %s · %s · %s" % (src, fmt_ms(ms), tl("текст найден"))
+    if kind == "skipped":
+        return "%s · %s · %s" % (src, fmt_ms(ms), tl("не понадобился"))
     return "%s · %s · %s" % (src, fmt_ms(ms), tl("нет текста"))
+
+
+class Live:
+    """The per-site stopwatches of one lookup: the probes of the track's own search, the original of a remix,
+    the result. Written by the lookup thread, read by the UI ticker."""
+
+    def __init__(self):
+        self.t0 = time.time()
+        self.probes = {}
+        self.orig = False
+        self.win, self.via_orig, self.win_ms, self.end = None, False, 0, None
+
+    def finish(self, entry):
+        entry = entry or {}
+        self.win = entry.get("src") if (entry.get("lines") or entry.get("synced")) else None
+        self.via_orig = entry.get("via") == "original"
+        self.end = time.time()
+        self.win_ms = int((self.end - self.t0) * 1000)
+
+    def rows(self, now=None):
+        now = now or time.time()
+        out = []
+        win = None if self.via_orig else self.win
+        for name, pr in list(self.probes.items()):
+            if win == name:
+                out.append((name, self.win_ms, "found", ""))
+            elif pr.found.is_set() or pr.err is not None:
+                kind, detail = pr.outcome()
+                if kind == "ok" and (self.end is None or self.win):
+                    kind = "answered"
+                out.append((name, pr.ms or 0, kind, detail))
+            elif self.end is not None:
+                out.append((name, int((self.end - pr.t0) * 1000), "skipped" if self.win else "timeout", ""))
+            else:
+                out.append((name, int((now - pr.t0) * 1000), "run", ""))
+        if win and win not in self.probes:
+            out.insert(0, (win, self.win_ms, "found", ""))
+        if self.orig:
+            if self.end is None:
+                out.append(("original", int((now - self.t0) * 1000), "run", ""))
+            elif self.via_orig:
+                out.append(("original", self.win_ms, "found", self.win or ""))
+            else:
+                out.append(("original", self.win_ms, "skipped" if self.win else "ok", ""))
+        return out
 
 
 def close_icon(ctx):
@@ -1599,6 +1666,7 @@ class VariousLyricsPlugin(BasePlugin):
         self._ours = None
         self.cur_sheet = None
         self._unhooks = []
+        self._boxes = {}
         self.dir = os.path.join(get_plugins_dir(), "various_lyrics_providers_data")
         try:
             os.makedirs(self.dir, exist_ok=True)
@@ -1640,7 +1708,7 @@ class VariousLyricsPlugin(BasePlugin):
         except Exception:
             pass
         if lv is not None:
-            ui(lambda: self.clear_report(lv))
+            ui(lambda: (self.clear_report(lv), self.drop_live(lv)))
         self._save_cache()
 
     # ---- settings
@@ -1653,6 +1721,9 @@ class VariousLyricsPlugin(BasePlugin):
             Switch(key="strip_tags", text=tl("Убирать пометки [Куплет], [Припев]"), subtext=tl("Оставить только сам текст"),
                    default=False),
             Switch(key="notice", text=tl("Показывать плашку «Текст: источник»"), default=True),
+            Switch(key="live_ping", text=tl("Секундомер серверов при загрузке"),
+                   subtext=tl("Время ответа каждого сайта под индикатором загрузки текста. На странице «Текст не найден» оно видно всегда"),
+                   default=True),
             Header(text=tl("Источники")),
             Switch(key="src_yandex", text=tl("Яндекс Музыка"), subtext=tl("Под ход песни · нужен токен"),
                    default=SRC_DEFAULTS["src_yandex"]),
@@ -1854,11 +1925,15 @@ class VariousLyricsPlugin(BasePlugin):
                "entry": None, "n": 0, "last": None, "same": 0}
         self.run = run
         try:
-            self.clear_report(get_field(sheet, "lyricsView"))
+            lv = get_field(sheet, "lyricsView")
+            self.clear_report(lv)
+            self.drop_live(lv)
         except Exception:
             pass
         self.start_lookup(run)
         ui(lambda: self.poll(run), POLL_MS)
+        if run.get("live") is not None:
+            ui(lambda: self.tick(run))
 
     def start_lookup(self, run):
         cur = run["cur"]
@@ -1868,6 +1943,7 @@ class VariousLyricsPlugin(BasePlugin):
             run["entry"], run["done"] = hit, True
             return
         path = local_path(cur["mo"])
+        live = run["live"] = Live()
 
         def job():
             want = self.want_of(cur)
@@ -1875,7 +1951,7 @@ class VariousLyricsPlugin(BasePlugin):
             rep = []
             t0 = time.time()
             try:
-                found = self.find(want, cur["dur"], path, rep)
+                found = self.find(want, cur["dur"], path, rep, live)
                 entry = dict(found or {})
                 if not found:
                     entry["report"] = rep
@@ -1885,6 +1961,7 @@ class VariousLyricsPlugin(BasePlugin):
                 self.note("%s — %s: %s (%s)" % (cur["artist"], cur["title"], tl("ошибка сети"), e))
                 entry = {"report": rep, "error": str(e)}
             self.status["time"] = "%.1f s" % (time.time() - t0)
+            live.finish(entry)
             run["entry"], run["done"] = entry, True
             ui(lambda: self.apply(run))
         threading.Thread(target=job, name="Lyrics", daemon=True).start()
@@ -1928,15 +2005,57 @@ class VariousLyricsPlugin(BasePlugin):
             return
         cur, entry = run["cur"], run["entry"] or {}
         if entry.get("lines") or entry.get("synced"):
+            try:
+                self.drop_live(lv)
+                self.clear_report(lv)
+            except Exception:
+                log(traceback.format_exc().splitlines()[-1])
             self.fill(lv, entry, run["gen"])
             self.approx_later(lv, cur, cur["key"], entry, run["gen"])
             return
         if not entry.get("error"):
             self.note("%s — %s: %s" % (cur["artist"], cur["title"], tl("не найдено")))
+        live = run.get("live")
+        for step in (lambda: self.drop_live(lv),
+                     lambda: self.show_report(lv, live.rows() if live is not None else entry.get("report"))):
+            try:
+                step()
+            except Exception:
+                log(traceback.format_exc().splitlines()[-1])
+
+    def tick(self, run):
+        """Ten times a second while the lookup runs (or its result waits for the player): the per-site stopwatches
+        under the player's loading indicator (if switched on), and live on its «not found» page."""
+        if run is not getattr(self, "run", None):
+            return
+        live = run.get("live")
+        lv = get_field(run["sheet"], "lyricsView")
+        if live is None or lv is None:
+            return
         try:
-            self.show_report(lv, entry.get("report"))
+            attached = bool(lv.isAttachedToWindow())
         except Exception:
-            log(traceback.format_exc())
+            attached = True
+        if not attached or time.time() - live.t0 > TICK_MAX:
+            self.drop_live(lv)
+            return
+        st = self.lv_state(lv)
+        if st == STATE_LOADED or self.player_has_own(lv):
+            self.drop_live(lv)
+            return
+        loading = st == self.st_loading
+        try:
+            if loading and self.get_setting("live_ping", True):
+                self.show_live(lv, live.rows())
+            else:
+                self.drop_live(lv)
+            if not loading and st in self.st_settled and not run["applied"]:
+                self.show_report(lv, live.rows())
+        except Exception:
+            log(traceback.format_exc().splitlines()[-1])
+        if run["done"] and not loading:
+            return
+        ui(lambda: self.tick(run), TICK_MS)
 
     def lv_state(self, lv):
         try:
@@ -1953,54 +2072,115 @@ class VariousLyricsPlugin(BasePlugin):
         for i in range(int(ev.getChildCount()) - 1, -1, -1):
             if str(ev.getChildAt(i).getTag()) == REPORT_TAG:
                 ev.removeViewAt(i)
+        getattr(self, "_boxes", {}).pop(REPORT_TAG, None)
 
     def show_report(self, lv, rep):
+        """Server rows under the subtitle of the player's «Lyrics not found» page (updated in place while live)."""
+        from android.widget import LinearLayout
+        from android.view import Gravity
+        from org.telegram.messenger import AndroidUtilities
+        ev = get_field(lv, "emptyView")
+        if ev is None:
+            return
+        if not rep:
+            self.clear_report(lv)
+            return
+        sub = get_field(lv, "emptySubtitleView")
+        lp = LinearLayout.LayoutParams(-2, -2)
+        lp.topMargin = AndroidUtilities.dp(14)
+        lp.gravity = Gravity.CENTER_HORIZONTAL
+        at = int(ev.indexOfChild(sub)) + 1 if sub is not None else int(ev.getChildCount())
+        self.rows_box(lv, ev, REPORT_TAG, rep, lp, max(0, at))
+
+    def show_live(self, lv, rows):
+        """The same rows under the player's loading indicator, which stands in the middle of the lyrics view."""
+        from android.widget import FrameLayout
+        from android.view import Gravity
+        from org.telegram.messenger import AndroidUtilities
+        top = int(lv.getHeight()) // 2 + AndroidUtilities.dp(44)
+        lp = FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL)
+        lp.topMargin = top
+        box = self.rows_box(lv, lv, LIVE_TAG, rows, lp)
+        cur = box.getLayoutParams() if box is not None else None
+        if cur is not None and int(cur.topMargin) != top:
+            cur.topMargin = top
+            box.setLayoutParams(cur)
+
+    def drop_live(self, lv):
+        if lv is None:
+            return
+        for i in range(int(lv.getChildCount()) - 1, -1, -1):
+            if str(lv.getChildAt(i).getTag()) == LIVE_TAG:
+                lv.removeViewAt(i)
+        getattr(self, "_boxes", {}).pop(LIVE_TAG, None)
+
+    def rows_box(self, lv, parent, tag, rows, lp, index=-1):
+        """Creates or updates the box `tag` in `parent`: one centred line per site, ✕ before the failed ones,
+        figures of equal width so the stopwatches do not jump."""
         from android.widget import LinearLayout, TextView, ImageView
         from android.view import Gravity
         from android.util import TypedValue
         from android.graphics import PorterDuff, PorterDuffColorFilter
         from org.telegram.messenger import AndroidUtilities
-        ev = get_field(lv, "emptyView")
-        if ev is None:
-            return
-        self.clear_report(lv)
-        if not rep:
-            return
-        sub = get_field(lv, "emptySubtitleView")
-        ctx = lv.getContext()
-        dp = AndroidUtilities.dp
-        color = int(sub.getCurrentTextColor()) if sub is not None else -1728053249
-        cross = close_icon(ctx)
-        box = LinearLayout(ctx)
-        box.setOrientation(LinearLayout.VERTICAL)
-        box.setGravity(Gravity.CENTER_HORIZONTAL)
-        box.setTag(REPORT_TAG)
-        for name, ms, kind, detail in rep:
-            row = LinearLayout(ctx)
-            row.setOrientation(LinearLayout.HORIZONTAL)
-            row.setGravity(Gravity.CENTER_VERTICAL)
-            if kind != "ok" and cross:
-                iv = ImageView(ctx)
-                iv.setImageResource(cross)
-                iv.setScaleType(ImageView.ScaleType.FIT_CENTER)
-                iv.setColorFilter(PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN))
-                ilp = LinearLayout.LayoutParams(dp(14), dp(14))
-                ilp.rightMargin = dp(6)
-                row.addView(iv, ilp)
-            tv = TextView(ctx)
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13)
-            tv.setTextColor(color)
-            tv.setText(report_label(name, ms, kind, detail))
-            row.addView(tv, LinearLayout.LayoutParams(-2, -2))
-            rlp = LinearLayout.LayoutParams(-2, -2)
-            rlp.topMargin = dp(4)
-            rlp.gravity = Gravity.CENTER_HORIZONTAL
-            box.addView(row, rlp)
-        lp = LinearLayout.LayoutParams(-2, -2)
-        lp.topMargin = dp(14)
-        lp.gravity = Gravity.CENTER_HORIZONTAL
-        at = int(ev.indexOfChild(sub)) + 1 if sub is not None else int(ev.getChildCount())
-        ev.addView(box, max(0, at), lp)
+        boxes = self.__dict__.setdefault("_boxes", {})
+        labels = [report_label(*r) for r in rows]
+        icons = tuple(r[2] in ("timeout", "error") for r in rows)
+        box = None
+        for i in range(int(parent.getChildCount())):
+            ch = parent.getChildAt(i)
+            if str(ch.getTag()) == tag:
+                box = ch
+                break
+        kept = boxes.get(tag)
+        if box is not None and (kept is None or not same_object(kept[0], box) or kept[1] != icons):
+            parent.removeView(box)
+            box = None
+        if box is None:
+            sub = get_field(lv, "emptySubtitleView")
+            ctx = lv.getContext()
+            dp = AndroidUtilities.dp
+            color = int(sub.getCurrentTextColor()) if sub is not None else -1728053249
+            cross = close_icon(ctx)
+            box = LinearLayout(ctx)
+            box.setOrientation(LinearLayout.VERTICAL)
+            box.setGravity(Gravity.CENTER_HORIZONTAL)
+            box.setTag(tag)
+            tvs = []
+            for failed in icons:
+                row = LinearLayout(ctx)
+                row.setOrientation(LinearLayout.HORIZONTAL)
+                row.setGravity(Gravity.CENTER_VERTICAL)
+                if failed and cross:
+                    iv = ImageView(ctx)
+                    iv.setImageResource(cross)
+                    iv.setScaleType(ImageView.ScaleType.FIT_CENTER)
+                    iv.setColorFilter(PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN))
+                    ilp = LinearLayout.LayoutParams(dp(14), dp(14))
+                    ilp.rightMargin = dp(6)
+                    row.addView(iv, ilp)
+                tv = TextView(ctx)
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13)
+                tv.setTextColor(color)
+                try:
+                    tv.setFontFeatureSettings("tnum")
+                except Exception:
+                    pass
+                row.addView(tv, LinearLayout.LayoutParams(-2, -2))
+                rlp = LinearLayout.LayoutParams(-2, -2)
+                rlp.topMargin = dp(4)
+                rlp.gravity = Gravity.CENTER_HORIZONTAL
+                box.addView(row, rlp)
+                tvs.append(tv)
+            if index >= 0:
+                parent.addView(box, index, lp)
+            else:
+                parent.addView(box, lp)
+            boxes[tag] = (box, icons, tvs)
+        tvs = boxes[tag][2]
+        for tv, text in zip(tvs, labels):
+            if str(tv.getText()) != text:
+                tv.setText(text)
+        return box
 
     # ---- sources
     def session(self):
@@ -2051,13 +2231,15 @@ class VariousLyricsPlugin(BasePlugin):
             return genius_batches(s, want, dur)
         return []
 
-    def find(self, want, dur, path, rep=None):
+    def find(self, want, dur, path, rep=None, live=None):
         """find_one, then for an edit / remix with no lyrics of its own: the words of the original song (the same
         artist first, then the one artist the base title belongs to). The original is looked up alongside the track
         itself, the choice is the same as one after another. `rep` gets [(source, ms, outcome, detail)]."""
         base = base_title(want["title"]) if want["title"] else ""
         orig = Later(lambda: self.find_original(want, base, dur), "Lyrics-original") if base else None
-        got = self.find_one(want, dur, path, rep)
+        if live is not None and orig is not None:
+            live.orig = True
+        got = self.find_one(want, dur, path, rep, live=live)
         if got or orig is None:
             return got
         return orig.get(ORIGINAL_WAIT)
@@ -2085,12 +2267,13 @@ class VariousLyricsPlugin(BasePlugin):
                 continue
             w2, got = res
             got["found"] = "%s — %s (%s)" % (w2["artist"], w2["title"], tl("оригинал"))
+            got["via"] = "original"
             if got.get("synced") and not got.get("approx"):
                 got["approx"] = True
             return got
         return None
 
-    def find_one(self, want, dur, path, rep=None, quiet=False, extra=None):
+    def find_one(self, want, dur, path, rep=None, quiet=False, extra=None, live=None):
         """In order: synced text in the file; a synced text of the same version online; of another version, adjusted;
         plain text (file, Yandex, LRCLIB, Apple, Genius, lyrics.ovh). Every online source is asked at once in the
         background over its own connection and fetches its best match right away; the answers are taken in that
@@ -2110,6 +2293,8 @@ class VariousLyricsPlugin(BasePlugin):
                                  None if name == "genius" else then)
         if self.src_on("ovh") and want["artist"]:
             probes["ovh"] = Probe("ovh", lambda ss: [[{"src": "ovh", "lines": ovh_lines(ss, want)}]], self.session())
+        if live is not None:
+            live.probes = dict(probes)
 
         def conn(c):
             pr = probes.get(c.get("src"))
