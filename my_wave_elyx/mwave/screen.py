@@ -126,9 +126,10 @@ class WaveScreen:
         self._cf_cache = {}
         self._dome_cs = {}
         self._streak_frac = None
+        self._icons = {}
+        self._dens = dp_density(refresh=True)
     def dp(self, v):
-        from org.telegram.messenger import AndroidUtilities
-        return int(AndroidUtilities.dp(float(v)))
+        return dp_px(v, self._dens)
     def _lp(self, w, h, gravity=None, margins=None):
         from android.widget import FrameLayout
         lp = FrameLayout.LayoutParams(int(w), int(h))
@@ -197,8 +198,16 @@ class WaveScreen:
         view.setOnClickListener(OnClickListener(handler))
         return view
     def _icon(self, kind, size, color):
-        from android.graphics import Bitmap, Canvas, Paint, Path
         n = max(8, int(size))
+        key = (kind, n, int(color))
+        bmp = self._icons.get(key)
+        if bmp is None:
+            if len(self._icons) >= 40:
+                self._icons.clear()
+            bmp = self._icons[key] = self._icon_draw(kind, n, color)
+        return bmp
+    def _icon_draw(self, kind, n, color):
+        from android.graphics import Bitmap, Canvas, Paint, Path
         bmp = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
         cv = Canvas(bmp)
         s = n / 24.0
@@ -492,6 +501,7 @@ class WaveScreen:
         except Exception:
             pass
         self.root = None
+        self._icons = {}
     def _bottom_pad(self):
         try:
             a, b = jarray(jint)([0, 0]), jarray(jint)([0, 0])
@@ -514,6 +524,7 @@ class WaveScreen:
         from android.view import View, ViewGroup
         from org.telegram.messenger import AndroidUtilities
         reuse = self.root is not None
+        self._dens = dp_density(refresh=True)
         if not reuse:
             self.sig = self._head_sig = self._vib_sig = self._vib_drop = None
             self._vib_done = self._vib_building = False
@@ -910,7 +921,7 @@ class WaveScreen:
         self.sig = sig
         self._fit_n = 0
         self._recolor(_mood_color(self.p.engine))
-        head = (sig[0], sig[1], sig[2], sig[3], sig[4], sig[5], sig[9], sig[10], sig[12])
+        head = (sig[0], sig[1] and not (sig[0] and sig[2]), sig[2], sig[3], sig[4], sig[5], sig[9], sig[10], sig[12])
         prev_head = self._head_sig
         morphing = (not force and getattr(self, "_morph", None) is not None and prev_head is not None and head[1]
                     and head[:1] + head[2:] == prev_head[:1] + prev_head[2:])

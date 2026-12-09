@@ -116,13 +116,16 @@ class WavePanel:
         self.root = None
         self._shown_streak = None
         self._number = None
+        self._sig = None
+        self._colors = {}
+        self._dens = None
         self.breath = Breath(lambda: [self._number] if self._number is not None else [], self.is_open)
     def show(self):
         from android.widget import LinearLayout, ScrollView
         from org.telegram.ui.ActionBar import BottomSheet
         self.root = LinearLayout(self.act)
         self.root.setOrientation(LinearLayout.VERTICAL)
-        self.render()
+        self.render(force=True)
         scroll = ScrollView(self.act)
         scroll.addView(self.root)
         builder = BottomSheet.Builder(self.act)
@@ -145,8 +148,29 @@ class WavePanel:
     def close(self):
         if self.is_open():
             self.sheet.dismiss()
-    def render(self):
+    def _signature(self):
         p, eng = self.p, self.p.engine
+        _, meta = p._current_keys()
+        meta = meta or {}
+        liked = False
+        if meta:
+            try:
+                liked = bool(p.profile.is_liked(track_key(meta.get("a"), meta.get("t"))))
+            except Exception:
+                pass
+        streak = tuple(p.profile.streak()) if p.get_setting("show_streak", True) else None
+        return (p.panel_status(), bool(p.active), len(p.catalog.channels), meta.get("a"), meta.get("t"), liked,
+                eng.mood(), eng.character(), bool(eng.warm()), p.profile.listened(),
+                bool(p.get_setting("duration_filter", True)), bool(p.get_setting("learn_all", True)),
+                bool(p.get_setting("track_bulletin", p._bulletin_default())), streak)
+    def render(self, force=False):
+        p, eng = self.p, self.p.engine
+        sig = self._signature()
+        if not force and sig == self._sig:
+            return
+        self._sig = sig
+        self._colors = {}
+        self._dens = dp_density(refresh=True)
         self.root.removeAllViews()
         self._number = None
         self._add(self._text(tl("Моя волна"), 20, "key_dialogTextBlack", bold=True), top=16)
@@ -250,11 +274,13 @@ class WavePanel:
         self.close()
         self.p.open_settings()
     def _dp(self, value):
-        from org.telegram.messenger import AndroidUtilities
-        return AndroidUtilities.dp(float(value))
+        return dp_px(value, self._dens)
     def _color(self, key):
-        from org.telegram.ui.ActionBar import Theme
-        return Theme.getColor(getattr(Theme, key))
+        c = self._colors.get(key)
+        if c is None:
+            from org.telegram.ui.ActionBar import Theme
+            c = self._colors[key] = Theme.getColor(getattr(Theme, key))
+        return c
     def _click(self, fn):
         from android_utils import OnClickListener
         def handler(view):

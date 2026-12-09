@@ -222,12 +222,16 @@ class TrackGenres:
     def pending(self, items, limit=40):
         now = time.time()
         counts = {}
-        for tr in items:
+        for i, tr in enumerate(items):
+            if not i & 511:
+                breathe()
             counts[tr.ak] = counts.get(tr.ak, 0) + 1
         first, rest = [], []
         seen_tk, seen_ak = set(), set()
         done = 0
-        for tr in items:
+        for i, tr in enumerate(items):
+            if not i & 127:
+                breathe()
             if tr.tk in seen_tk:
                 continue
             seen_tk.add(tr.tk)
@@ -352,7 +356,9 @@ class VibeBook:
         names = {}
         dur_on = bool(engine.settings("duration_filter", True))
         seen = set()
-        for tr in list(catalog.items.values()):
+        for i, tr in enumerate(list(catalog.items.values())):
+            if not i & 127:
+                breathe()
             if tr.tk in seen or not tr.ak:
                 continue
             seen.add(tr.tk)
@@ -614,7 +620,9 @@ class WaveEngine:
             self._fv.pop(ak, None)
     def _rebuild_rarity(self, items):
         df = {}
-        for tr in items:
+        for i, tr in enumerate(items):
+            if not i & 127:
+                breathe()
             for k in self._raw_feats(tr.tk, tr.ak, tr.cid, tr.cyr)[0]:
                 df[k] = df.get(k, 0) + 1
         n = max(1, len(items))
@@ -828,7 +836,9 @@ class WaveEngine:
         idx = getattr(self, "_song_idx", None)
         if idx is None or idx[0] is not self.catalog.items:
             m = {}
-            for tr in items:
+            for i, tr in enumerate(items):
+                if not i & 127:
+                    breathe()
                 m.setdefault(same_song_key(tr.a, tr.t), []).append(tr.tk)
             idx = self._song_idx = (self.catalog.items, m)
         return idx[1]
@@ -929,7 +939,9 @@ class WaveEngine:
             return [(s, pk) for s, pk, _ in rows[:400]]
         k = w["Qf"] / (norm + SESSION_PRIOR)
         scored = []
-        for s, pk, tr in rows[:RERANK_TOP]:
+        for i, (s, pk, tr) in enumerate(rows[:RERANK_TOP]):
+            if not i & 127:
+                breathe()
             pairs, fnorm, _ = self.feats(tr)
             scored.append((s + k * dot_pairs(pairs, vec) / fnorm if fnorm else s, s, pk))
         scored.sort(reverse=True)
@@ -966,7 +978,9 @@ class WaveEngine:
             stage = 0
             for stage in range(2):
                 best.clear()
-                for tr in items:
+                for i, tr in enumerate(items):
+                    if not i & 127:
+                        breathe()
                     if not self.eligible(tr, stage >= 1, ctx, stage >= 2):
                         continue
                     prec = self.profile.track(tr.tk) if stage >= 1 else None
@@ -982,7 +996,9 @@ class WaveEngine:
             base_rank = self._rank_with_session(rows, w, vec, norm)
             drift_pool = self._drift_candidates(rows, vec)
             unexplored = []
-            for s, pk, tr in rows:
+            for i, (s, pk, tr) in enumerate(rows):
+                if not i & 255:
+                    breathe()
                 if not tr.ak or self.profile.artist_plays(tr.ak) > 0 or sim_map.get(tr.ak, 0) > 0.15:
                     continue
                 if abs(self.profile.artist_score(tr.ak, now)) > 0.05:

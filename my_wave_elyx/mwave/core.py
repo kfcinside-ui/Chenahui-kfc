@@ -6,6 +6,7 @@ import os
 import queue
 import random
 import re
+import struct
 import threading
 import time
 import traceback
@@ -41,7 +42,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.15"
+VERSION = "2.3.16"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -563,8 +564,44 @@ def ctx_get(ctx, key):
         return ctx[key]
     except Exception:
         return None
+_UI_TID = [None]
+_BREATH = threading.local()
+def breathe():
+    tid = threading.get_ident()
+    if tid == _UI_TID[0]:
+        return
+    now = time.perf_counter()
+    last = getattr(_BREATH, "t", None)
+    if last is None:
+        _BREATH.t = now
+    elif now - last >= 0.002:
+        pause = getattr(_BREATH, "p", 0.0003)
+        time.sleep(pause)
+        end = time.perf_counter()
+        if pause and end - now > 0.003:
+            _BREATH.p = 0
+        _BREATH.t = end
+_DENS = [None]
+def _f32(x):
+    return struct.unpack("f", struct.pack("f", x))[0]
+def dp_density(refresh=False):
+    if refresh or _DENS[0] is None:
+        try:
+            from org.telegram.messenger import AndroidUtilities
+            _DENS[0] = _f32(float(AndroidUtilities.density))
+        except Exception:
+            if _DENS[0] is None:
+                return 1.0
+    return _DENS[0]
+def dp_px(value, dens=None):
+    v = float(value)
+    if v == 0:
+        return 0
+    d = dp_density() if dens is None else dens
+    return int(math.ceil(_f32(d * _f32(v))))
 def ui(fn, delay=0):
     def _wrapped():
+        _UI_TID[0] = threading.get_ident()
         try:
             fn()
         except Exception:
@@ -1033,6 +1070,9 @@ EN.update({
 
 __all__ = [
     'VERSION',
+    'breathe',
+    'dp_density',
+    'dp_px',
     'DAY',
     'HALF_LIFE',
     'MEMORY_MSGS',

@@ -1171,6 +1171,10 @@ class MyWavePlugin(BasePlugin):
             ui(lambda: self._meme_then(lambda: self._begin(items)))
         else:
             ui(lambda: self._begin(items))
+        ui(self._after_start, 3000)
+    def _after_start(self):
+        if self._stop_ev.is_set():
+            return
         self.net_q.submit("enrich", self._enrich_bg)
         self._genre_kick()
     def _meme_then(self, go):
@@ -1537,7 +1541,9 @@ class MyWavePlugin(BasePlugin):
             return
         self._warm_similar(limit=5)
         names = {}
-        for tr in list(self.catalog.items.values()):
+        for i, tr in enumerate(list(self.catalog.items.values())):
+            if not i & 127:
+                breathe()
             if tr.ak and tr.ak not in names:
                 names[tr.ak] = primary_artist(tr.a)
         with self.engine.lock:
@@ -2262,7 +2268,11 @@ class MyWavePlugin(BasePlugin):
             lines.append(tl("Загружаю настроения…") if self.net_q.busy("moods") else tl("Настроения загрузятся при запуске волны"))
         return "\n".join(lines)
     def _panel_refresh(self):
+        if getattr(self, "_pr_queued", False):
+            return
+        self._pr_queued = True
         def _do():
+            self._pr_queued = False
             panel = self._panel
             if panel is not None and panel.is_open():
                 panel.render()
@@ -2275,7 +2285,11 @@ class MyWavePlugin(BasePlugin):
             btns = self._btns
             if btns is not None:
                 self._bar_safe(btns.refresh)
-        ui(_do)
+        try:
+            ui(_do)
+        except Exception:
+            self._pr_queued = False
+            raise
     def _set_mode(self, key, value):
         self.set_setting(key, value)
         if key == "mood":
