@@ -120,6 +120,123 @@ class _LiteCtrl:
         pass
 
 
+MINI_LINE_TAG = "pskins_mini_line"
+MINI_STEP_MS = 100
+MINI_IDLE_MS = 1000
+MINI_KEEP = 6
+
+
+class _MiniLine:
+    """The progress line of one mini player: a plain view at the bottom of the panel, drawn by Android.
+    exteraGram redraws the panel on every progress tick (every 17 ms while music plays), so nothing of the
+    plugin may run per frame. A slow ticker moves the line instead, about one pixel per step: 100 ms to 1 s
+    apart while it plays and is on screen, once a second otherwise (a seek on pause still shows up)."""
+
+    def __init__(self, plugin, helper, host):
+        self.p = plugin
+        self.helper = helper
+        self.host = host
+        self.gen = plugin.mini_gen
+        self.view = None
+        self.track = None
+        self.fill = None
+        self.clip = None
+        self.level = -1
+        self.delay = None
+        self.on = False
+        self.runnable = JRunnable(self.tick)
+
+    @_t("_MiniLine.build")
+    def build(self, pal):
+        from android.graphics.drawable import ColorDrawable, ClipDrawable, LayerDrawable, Drawable
+        host = self.host
+        old = host.findViewWithTag(MINI_LINE_TAG)
+        if old is not None:
+            host.removeView(old)
+        self.track = ColorDrawable(jint(pal["track"]))
+        self.fill = ColorDrawable(jint(pal["line"]))
+        self.clip = ClipDrawable(self.fill, jint(int(A.Gravity.LEFT)), jint(int(ClipDrawable.HORIZONTAL)))
+        view = A.View(host.getContext())
+        view.setTag(MINI_LINE_TAG)
+        view.setBackground(LayerDrawable(jarray(Drawable)([self.track, self.clip])))
+        view.setClickable(False)
+        view.setFocusable(False)
+        view.setImportantForAccessibility(jint(2))
+        host.addView(view, flp(-1, max(2, P(2)), A.Gravity.BOTTOM, (P(10), 0, P(10), P(2))))
+        self.view = view
+        self.level = -1
+
+    @_t("_MiniLine.show")
+    def show(self, pal):
+        view = self.view
+        parent = view.getParent() if view is not None else None
+        if parent is None or not parent.equals(self.host):
+            self.build(pal)
+        else:
+            self.track.setColor(jint(pal["track"]))
+            self.fill.setColor(jint(pal["line"]))
+            if int(view.getVisibility()) != 0:
+                view.setVisibility(0)
+        self.on = True
+
+    @_t("_MiniLine.hide")
+    def hide(self):
+        self.on = False
+        self.stop()
+        if self.view is not None:
+            self.view.setVisibility(8)
+
+    @_t("_MiniLine.start")
+    def start(self):
+        """Moves the line to the current position now and keeps it moving."""
+        self.stop()
+        self.tick()
+
+    @_t("_MiniLine.stop")
+    def stop(self):
+        try:
+            self.host.removeCallbacks(self.runnable)
+        except Exception:
+            _dexc("_MiniLine.stop")
+
+    @_t("_MiniLine.tick", True)
+    def tick(self):
+        if self.gen != self.p.mini_gen or not self.on or self.clip is None:
+            return
+        try:
+            host = self.host
+            if not bool(host.isAttachedToWindow()):
+                self.delay = None
+                return
+            mc = MediaController.getInstance()
+            mo = mc.getPlayingMessageObject()
+            level = int(clamp01(float(mo.audioProgress)) * 10000 + 0.5) if mo is not None else 0
+            if level != self.level:
+                self.level = level
+                self.clip.setLevel(jint(level))
+            delay = MINI_IDLE_MS
+            if mo is not None and not bool(mc.isMessagePaused()) and bool(host.isShown()):
+                width = int(self.view.getWidth())
+                dur = float(mo.getDuration()) * 1000.0
+                delay = int(min(MINI_IDLE_MS, max(MINI_STEP_MS, dur / width))) if width > 0 and dur > 0 else 2 * MINI_STEP_MS
+            self.delay = delay
+            host.postDelayed(self.runnable, jlong(delay))
+        except Exception:
+            self.delay = None
+            log_exc("mini line tick")
+
+    @_t("_MiniLine.remove")
+    def remove(self):
+        self.on = False
+        self.stop()
+        view, self.view = self.view, None
+        if view is not None:
+            parent = view.getParent()
+            if parent is not None:
+                parent.removeView(view)
+        self.p.mini_ring(self.helper, self.host, False)
+
+
 class PlayerSkinsPlugin(BasePlugin):
     def set_setting(self, key, value, *a, **kw):
         k = str(key)
@@ -136,7 +253,12 @@ class PlayerSkinsPlugin(BasePlugin):
         self.ml_inst = None
         self.ml_miss_at = 0.0
         self.wave_jobs = set()
-        self.mini_paint = None
+        self.mini_lines = []
+        self.mini_gen = 0
+        self.mini_cur = None
+        self.mini_enabled = None
+        self.mini_checked = 0.0
+        self.ring_filter = None
         self.menu_for = None
         self.stats = {}
         base = os.path.join(get_plugins_dir(), "player_skins_data")
@@ -162,6 +284,10 @@ class PlayerSkinsPlugin(BasePlugin):
 
     @_t("PlayerSkinsPlugin.on_plugin_unload")
     def on_plugin_unload(self):
+        try:
+            self.mini_release()
+        except Exception:
+            log_exc("mini unload")
         try:
             self.timer.shutdown()
             ctrl = self.ctrl
@@ -431,7 +557,8 @@ class PlayerSkinsPlugin(BasePlugin):
         if mini is not None:
             self._hook(mini, "updateColors", after=self._mini_colors, sheet_only=False)
             self._hook(mini, "setSurfaceColor", before=self._mini_surface, sheet_only=False)
-            self._hook(mini, "drawProgress", before=self._mini_progress, sheet_only=False)
+            self._hook(mini, "bind", after=self._mini_bind, sheet_only=False)
+            self._hook(mini, "onStyleApplied", after=self._mini_style, sheet_only=False)
         log("hooks: %s" % self.hooks_ok)
 
     @_t("PlayerSkinsPlugin._hook_back")
@@ -1699,14 +1826,111 @@ class PlayerSkinsPlugin(BasePlugin):
         return {"surface": surface, "title": pal["text"], "sub": pal["text2"], "icon": pal.get("icon_main", pal["icon"]),
                 "line": line, "track": pal["track"], "style": style}
 
+    @_t("PlayerSkinsPlugin.mini_flag")
+    def mini_flag(self):
+        """mini_on(), read at most once a second: setSurfaceColor runs on every frame of a colour animation."""
+        now = time.time()
+        if self.mini_enabled is None or now - self.mini_checked > 1.0:
+            self.mini_enabled = self.mini_on()
+            self.mini_checked = now
+        return self.mini_enabled
+
+    @_t("PlayerSkinsPlugin.mini_entry")
+    def mini_entry(self, helper, create):
+        """The line of this mini player. Lines of panels that left the screen are dropped only when there are
+        many of them, so a chat further back in the stack keeps its line and gets it cleaned up on unload."""
+        found = None
+        for ln in self.mini_lines:
+            if ln.helper.equals(helper):
+                found = ln
+                break
+        if found is None and create:
+            host = get_private_field(helper, "host")
+            if host is None:
+                return None
+            if len(self.mini_lines) >= MINI_KEEP:
+                keep = []
+                for ln in self.mini_lines:
+                    try:
+                        attached = bool(ln.host.isAttachedToWindow())
+                    except Exception:
+                        _dexc("PlayerSkinsPlugin.mini_entry:attached")
+                        attached = False
+                    if attached:
+                        keep.append(ln)
+                    else:
+                        ln.stop()
+                self.mini_lines = keep
+            found = _MiniLine(self, helper, host)
+            self.mini_lines.append(found)
+        return found
+
+    @_t("PlayerSkinsPlugin.mini_ring")
+    def mini_ring(self, helper, host, hide):
+        """exteraGram's wavy ring around the play button, made transparent while the line is shown. Its own
+        drawing goes on in Java: a colour filter survives the setColor it does on every frame."""
+        try:
+            paint = jfield(MINI, "ringPaint").get(helper)
+            if paint is None:
+                return
+            if hide:
+                if self.ring_filter is None:
+                    self.ring_filter = A.PorterDuffColorFilter(jint(0), A.PorterDuff.Mode.SRC)
+                paint.setColorFilter(self.ring_filter)
+            else:
+                paint.setColorFilter(None)
+            if host is not None:
+                host.invalidate()
+        except Exception:
+            log_exc("mini ring")
+
+    @_t("PlayerSkinsPlugin.mini_sync")
+    def mini_sync(self, helper, pal=None, enabled=None):
+        """Shows the line in the skin's colours and starts it, or gives the panel its stock look back."""
+        if enabled is None:
+            enabled = self.mini_on()
+        self.mini_enabled = enabled
+        self.mini_checked = time.time()
+        active = enabled and bool(jfield(MINI, "active").getBoolean(helper))
+        ln = self.mini_entry(helper, active)
+        if ln is None:
+            return
+        if not active:
+            if ln.on:
+                ln.hide()
+                self.mini_ring(helper, ln.host, False)
+            return
+        if pal is None:
+            if self.mini_cur is None:
+                self.mini_cur = self.mini_palette(helper)
+            pal = self.mini_cur
+        ln.show(pal)
+        self.mini_ring(helper, ln.host, True)
+        ln.start()
+
+    @_t("PlayerSkinsPlugin.mini_release")
+    def mini_release(self):
+        """Plugin unload: every line leaves its panel and the rings come back."""
+        self.mini_gen += 1
+        lines, self.mini_lines = self.mini_lines, []
+
+        def run():
+            for ln in lines:
+                try:
+                    ln.remove()
+                except Exception:
+                    log_exc("mini release")
+        ui(run)
+
     @_t("PlayerSkinsPlugin._mini_colors")
     def _mini_colors(self, param):
-        if not self.mini_on():
-            return
         helper = param.thisObject
-        if not bool(jfield(MINI, "active").getBoolean(helper)):
+        enabled = self.mini_on()
+        if not enabled or not bool(jfield(MINI, "active").getBoolean(helper)):
+            self.mini_sync(helper, enabled=enabled)
             return
         pal = self.mini_palette(helper)
+        self.mini_cur = pal
         skin_key = make_skin(pal["style"], None).FONT
         for field, color, weight in (("titleView", pal["title"], 700), ("subtitleView", pal["sub"], 400)):
             sw = get_private_field(helper, field)
@@ -1735,45 +1959,32 @@ class PlayerSkinsPlugin(BasePlugin):
         host = get_private_field(helper, "host")
         if host is not None:
             host.invalidate()
+        self.mini_sync(helper, pal, enabled)
 
     @_t("PlayerSkinsPlugin._mini_surface")
     def _mini_surface(self, param):
-        if not self.mini_on():
+        if not self.mini_flag():
             return
         helper = param.thisObject
         if not bool(jfield(MINI, "active").getBoolean(helper)):
             return
         # The arguments of the original call are never changed: a Python int would reach Java as a Long
         # and crash the app. The method is done here instead and the original is skipped.
-        color = self.mini_palette(helper)["surface"]
+        if self.mini_cur is None:
+            self.mini_cur = self.mini_palette(helper)
+        color = self.mini_cur["surface"]
         jfield(MINI, "surfaceColor").setInt(helper, jint(color))
         view = get_private_field(helper, "surfaceView")
         if view is not None:
             view.setBackgroundColor(jint(color))
         param.setResult(None)
 
-    @_t("PlayerSkinsPlugin._mini_progress", True)
-    def _mini_progress(self, param):
-        """Replaces the wavy ring around the play button with a thin line along the bottom edge."""
-        if not self.mini_on():
-            return
-        helper = param.thisObject
-        canvas, mo = param.args[0], param.args[1]
-        host = get_private_field(helper, "host")
-        if host is None or canvas is None:
-            return
-        pal = self.mini_palette(helper)
-        if self.mini_paint is None:
-            self.mini_paint = A.Paint(1)
-        paint = self.mini_paint
-        w, h = int(host.getWidth()), int(host.getHeight())
-        progress = clamp01(float(mo.audioProgress)) if mo is not None else 0.0
-        inset, line = P(10), max(2, P(2))
-        top = h - line - P(2)
-        paint.setColor(jint(pal["track"]))
-        canvas.drawRect(F(inset), F(top), F(w - inset), F(top + line), paint)
-        paint.setColor(jint(pal["line"]))
-        canvas.drawRect(F(inset), F(top), F(inset + (w - 2 * inset) * progress), F(top + line), paint)
-        if not bool(MediaController.getInstance().isMessagePaused()):
-            host.postInvalidateDelayed(jlong(300))
-        param.setResult(None)
+    @_t("PlayerSkinsPlugin._mini_bind")
+    def _mini_bind(self, param):
+        """Play, pause, a new track or the panel coming back on screen: the line catches up and moves on."""
+        self.mini_sync(param.thisObject)
+
+    @_t("PlayerSkinsPlugin._mini_style")
+    def _mini_style(self, param):
+        """The panel turned into a call or location bar (or back into the player)."""
+        self.mini_sync(param.thisObject)
