@@ -1,8 +1,8 @@
-__id__ = "genius_lyrics"
-__name__ = "Тексты с Genius · Genius Lyrics"
-__description__ = "Подставляет текст песни в плеер exteraGram, когда своего текста у трека нет.\n\n• Сначала ищет текст с разметкой по времени: в самом файле трека, LRCLIB, Apple Music (через Binimum, часто по словам), Яндекс Музыка (с вашим токеном), NetEase, Kugou — такой текст идёт под ход песни\n• Название чистится от «(Official Video)», «[Lyrics]», Spotify-id и подобного; транслит («Korol i Shut») и трек без исполнителя («Kendrick Lamar Bitch, Don't Kill My Vibe») узнаются\n• Sped up / slowed и другие версии трека получают тайминги оригинала с подгонкой; у эдитов и ремиксов без своего текста берётся текст оригинала\n• Если размеченного нет нигде — обычный текст (Яндекс, LRCLIB, Genius, lyrics.ovh) с примерными таймингами по длине строк и громкости трека\n• Настройки → «Текущий трек»: выбрать другой текст, сдвинуть тайминги или разметить строки вручную по ходу песни — получаются точные тайминги, как на LRCLIB\n• Поиск идёт сразу и по всем серверам параллельно; если текста нет нигде, на странице «Текст не найден» видно время ответа каждого сервера и кто не ответил\n• Найденные тексты сохраняются, повторно сеть не нужна\n\n———\n\nFills in lyrics in the exteraGram player when a track has none of its own.\n\n• Time-synced first: the track file itself, LRCLIB, Apple Music (via Binimum, often word by word), Yandex Music (with your token), NetEase, Kugou\n• Titles are cleaned of «(Official Video)», «[Lyrics]», Spotify ids etc.; transliterated names and tracks with no artist tag are recognised\n• Sped up / slowed and other versions get the original's timings, adjusted; edits and remixes with no lyrics of their own get the original's words\n• Otherwise plain lyrics (Yandex, LRCLIB, Genius, lyrics.ovh) with approximate timings from line lengths and the track's loudness\n• Settings → «Current track»: pick other lyrics, shift the timings or time the lines by hand while the song plays (exact timings, like LRCLIB)\n• Searches start at once on every server in parallel; when nothing is found, the «Lyrics not found» page shows each server's response time and which ones timed out\n• Found lyrics are cached"
+__id__ = "various_lyrics_providers"
+__name__ = "Тексты из разных источников · Various Lyrics Providers"
+__description__ = "Подставляет текст песни в плеер exteraGram, когда у трека нет своего текста и встроенный поиск ничего не нашёл.\n\nИсточники, которых нет в клиенте:\n• Яндекс Музыка — текст под ход песни (нужен ваш токен)\n• KuGou — текст под ход песни, много зарубежной музыки\n• Genius — обычный текст\n• lyrics.ovh — обычный текст, запасной источник\n\nЕсть и в exteraGram, поэтому в плагине выключены по умолчанию:\n• LRCLIB\n• NetEase Cloud Music\n• Apple Music через Binimum\n• текст, вшитый в mp3 / flac\nLRCLIB, NetEase и Apple Music плагин всё равно спрашивает для sped up / slowed и ремиксов — этого в клиенте нет.\n\nВозможности:\n• Название чистится от «(Official Video)», «[Lyrics]», Spotify-id и подобного; транслит («Korol i Shut») и трек без исполнителя («Kendrick Lamar Bitch, Don't Kill My Vibe») узнаются\n• Sped up / slowed и другие версии трека получают тайминги оригинала с подгонкой; у эдитов и ремиксов без своего текста берётся текст оригинала\n• Обычный текст получает примерные тайминги по длине строк и громкости трека\n• Настройки → «Текущий трек»: выбрать другой текст, сдвинуть тайминги или разметить строки вручную по ходу песни\n• Все серверы опрашиваются параллельно; если текста нет нигде, на странице «Текст не найден» видно время ответа каждого сервера и кто не ответил\n• Найденные тексты сохраняются, повторно сеть не нужна\n\n———\n\nFills in lyrics in the exteraGram player when a track has none of its own and the built-in search found nothing.\n\nSources the app does not have:\n• Yandex Music — time-synced (needs your token)\n• KuGou — time-synced, lots of international music\n• Genius — plain lyrics\n• lyrics.ovh — plain lyrics, fallback\n\nAlso built into exteraGram, so off by default here:\n• LRCLIB\n• NetEase Cloud Music\n• Apple Music via Binimum\n• lyrics embedded in mp3 / flac\nLRCLIB, NetEase and Apple Music are still asked for sped up / slowed tracks and remixes — the app does not do that.\n\nFeatures:\n• Titles are cleaned of «(Official Video)», «[Lyrics]», Spotify ids etc.; transliterated names and tracks with no artist tag are recognised\n• Sped up / slowed and other versions get the original's timings, adjusted; edits and remixes with no lyrics of their own get the original's words\n• Plain lyrics get approximate timings from line lengths and the track's loudness\n• Settings → «Current track»: pick other lyrics, shift the timings or time the lines by hand while the song plays\n• Every server is asked in parallel; when nothing is found, the «Lyrics not found» page shows each server's response time and which ones timed out\n• Found lyrics are cached"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=13.1.1"
 __sdk_version__ = ">=1.4.6.1"
@@ -26,7 +26,7 @@ from file_utils import get_plugins_dir
 from java import jlong
 from java.lang import Boolean
 from java.util import Locale
-from org.telegram.messenger import MediaController, ApplicationLoader
+from org.telegram.messenger import MediaController, ApplicationLoader, LocaleController
 
 SHEET = "com.exteragram.messenger.player.MusicPlayerSheet"
 PLAYER_ACTIONS = "com.exteragram.messenger.player.PlayerActions"
@@ -44,7 +44,7 @@ YM_LYRICS_KEY = "p93jhgh689SBReK6ghtw62"
 DUR_SLACK = 4.0         # seconds a synced source may differ from the playing file and still be «the same version»
 VERSION_SLACK = 20.0    # another cut of the same song (remaster, single): timings kept as they are, marked approximate
 SPEED_MIN, SPEED_MAX = 0.6, 1.5   # sped up / slowed: the original's timings are stretched by the length ratio
-SOURCE_NAMES = {"file": "Файл трека", "lrclib": "LRCLIB", "yandex": "Яндекс Музыка", "netease": "NetEase", "kugou": "Kugou",
+SOURCE_NAMES = {"file": "Файл трека", "lrclib": "LRCLIB", "yandex": "Яндекс Музыка", "netease": "NetEase", "kugou": "KuGou",
                 "ovh": "lyrics.ovh", "genius": "Genius", "apple": "Apple Music"}
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 STATE_LOADED = 3
@@ -57,6 +57,11 @@ OFFSET_STEP = 500
 NET_TIMEOUT = (5, 12)     # connect, read: a server that keeps silent longer is marked «timeout»
 PAGE_TIMEOUT = (5, 15)
 FIND_DEADLINE = 25.0     # the whole lookup of one track
+ORIGINAL_WAIT = 90.0     # the original of an edit / remix, looked up alongside (two lookups in a row at most)
+CLIENT_SOURCES = ("lrclib", "apple", "netease")   # exteraGram has them too: off by default, still asked
+                                                   # for sped up / slowed tracks and the originals of remixes
+SRC_DEFAULTS = {"src_yandex": True, "src_kugou": True, "src_genius": True, "src_ovh": True,
+                "src_lrclib": False, "src_netease": False, "src_apple": False, "src_file": False}
 
 EN = {
     "Подставлять текст": "Fill in lyrics",
@@ -85,7 +90,10 @@ EN = {
     "Под ход песни · зарубежная музыка": "Time-synced · international music",
     "Обычный текст, если размеченного нигде нет": "Plain lyrics when no synced ones exist",
     "Обычный текст · запасной источник": "Plain lyrics · fallback source",
-    "Под ход песни, часто по словам · через Binimum": "Time-synced, often word by word · via Binimum",
+    "Под ход песни, часто по словам": "Time-synced, often word by word",
+    "Есть и в exteraGram": "Also in exteraGram",
+    "Клиент ищет их сам: Настройки плеера → Тексты из сети. Выключенные LRCLIB, NetEase и Binimum плагин всё равно спрашивает для sped up / slowed и ремиксов — этого в клиенте нет.":
+        "The app searches these itself: Player settings → Online lyrics. When off, LRCLIB, NetEase and Binimum are still asked for sped up / slowed tracks and remixes — the app does not do that.",
     "оригинал": "original",
     "Файл трека": "Track file",
     "Текст из самого файла": "Lyrics from the file itself",
@@ -140,11 +148,23 @@ EN = {
 }
 
 
-def is_ru():
+def app_lang():
+    """The language the app is shown in (LocaleController), else the system's."""
     try:
-        return str(Locale.getDefault().getLanguage()).lower() in ("ru", "uk", "be", "kk")
+        loc = LocaleController.getInstance().getCurrentLocale()
+        code = str(loc.getLanguage() or "") if loc is not None else ""
+        if code:
+            return code.lower()
     except Exception:
-        return True
+        pass
+    try:
+        return str(Locale.getDefault().getLanguage() or "").lower()
+    except Exception:
+        return ""
+
+
+def is_ru():
+    return app_lang() in ("ru", "uk", "be", "kk", "")
 
 
 def tl(text):
@@ -153,7 +173,7 @@ def tl(text):
 
 def log(msg):
     try:
-        _sdk_log("[genius] " + str(msg))
+        _sdk_log("[lyrics] " + str(msg))
     except Exception:
         pass
 
@@ -463,7 +483,13 @@ def ranked(cands, want, dur, mode):
 
 
 def cand_synced(s, c, tok=""):
-    """[(ms, line)] of a candidate, fetched once."""
+    """[(ms, line)] of a candidate, fetched once (a failed prefetch is raised once, then asked again)."""
+    if "_synced" in c:
+        c.pop("_fail", None)
+        return c["_synced"]
+    err = c.pop("_fail", None)
+    if err is not None:
+        raise err
     if "_synced" not in c:
         got = []
         if c.get("lrc"):
@@ -827,7 +853,7 @@ def ahead(fns):
         finally:
             evs[i].set()
     for i, fn in enumerate(fns):
-        threading.Thread(target=run, args=(i, fn), name="GeniusLyrics-q", daemon=True).start()
+        threading.Thread(target=run, args=(i, fn), name="Lyrics-q", daemon=True).start()
     for i in range(len(fns)):
         if not evs[i].wait(FIND_DEADLINE):
             yield RuntimeError("timeout")
@@ -851,28 +877,43 @@ def lrclib_batches(s, want, dur):
 
 
 class Probe:
-    """One source asked in the background: its candidate batches, how long it took, how it failed."""
+    """One source asked in the background over its own connection (`s`): its candidate batches, how long it took,
+    how it failed. `then(s, batches)` runs right after in the same thread, so the lyrics of the best match come over
+    the same connection while other servers are still answering."""
 
-    def __init__(self, name, fn):
+    def __init__(self, name, fn, session, then=None):
         self.name, self.batches, self.err, self.ms = name, [], None, None
+        self.s = session
+        self.found = threading.Event()
         self.done = threading.Event()
         self.t0 = time.time()
-        threading.Thread(target=self._run, args=(fn,), name="GeniusLyrics-" + name, daemon=True).start()
+        threading.Thread(target=self._run, args=(fn, then), name="Lyrics-" + name, daemon=True).start()
 
-    def _run(self, fn):
+    def _run(self, fn, then):
         try:
-            for b in fn():
-                self.batches.append(b)
-        except Exception as e:
-            self.err = e
+            try:
+                for b in fn(self.s):
+                    self.batches.append(b)
+            except Exception as e:
+                self.err = e
+            finally:
+                self.ms = int((time.time() - self.t0) * 1000)
+                self.found.set()
+            if then is not None:
+                try:
+                    then(self.s, list(self.batches))
+                except Exception:
+                    pass
         finally:
-            self.ms = int((time.time() - self.t0) * 1000)
             self.done.set()
 
     def wait(self, deadline):
-        if not self.done.wait(max(0.0, deadline - time.time())):
+        """The batches once the search has answered (or the deadline passed), and the lyrics fetched after it."""
+        if not self.found.wait(max(0.0, deadline - time.time())):
             self.err = self.err or RuntimeError("timeout")
             self.ms = self.ms or int((time.time() - self.t0) * 1000)
+            return self.batches
+        self.done.wait()
         return self.batches
 
     def outcome(self):
@@ -886,6 +927,45 @@ class Probe:
             return "timeout", ""
         m = re.search(r"HTTP (\d{3})", text)
         return "error", (m.group(1) if m else "")
+
+    def session_for(self, fallback):
+        """Its connection once it is idle, else `fallback` (a session is used by one thread at a time)."""
+        return self.s if self.done.is_set() else fallback
+
+
+class Later:
+    """fn() in the background; get() is its result, or None when it failed."""
+
+    def __init__(self, fn, name="Lyrics-later"):
+        self.res = None
+        self.ev = threading.Event()
+
+        def run():
+            try:
+                self.res = fn()
+            except Exception:
+                log(traceback.format_exc().splitlines()[-1])
+            finally:
+                self.ev.set()
+        threading.Thread(target=run, name=name, daemon=True).start()
+
+    def get(self, timeout=None):
+        self.ev.wait(timeout)
+        return self.res
+
+
+def prefetch_synced(want, dur, tok):
+    """For Probe(then=...): the same walk as the strict step of find_one — the first three strict matches of each
+    batch, in order, until one has a synced text. Failures are kept on the candidate and raised once when asked."""
+    def then(s, batches):
+        for batch in batches:
+            for c in ranked(batch, want, dur, "strict")[:3]:
+                try:
+                    if cand_synced(s, c, tok):
+                        return
+                except Exception as e:
+                    c["_fail"] = e
+    return then
 
 
 def netease_batches(s, want, dur):
@@ -1111,15 +1191,21 @@ def yandex_batches(s, token, want, dur):
     yield out
 
 
+def genius_search(s, url):
+    r = s.get(url, headers={"Accept": "application/json"}, timeout=NET_TIMEOUT)
+    if r.status_code != 200:
+        raise RuntimeError("search HTTP %d" % r.status_code)
+    return r.json()
+
+
 def genius_batches(s, want, dur):
     a = artists_of(want["artist"])[0] if artists_of(want["artist"]) else want["artist"]
     q = urlparse.quote(("%s %s" % (a, norm(want["title"]) or want["title"])).strip())
-    for tmpl in SEARCH_URLS:
-        r = s.get(tmpl % q, headers={"Accept": "application/json"}, timeout=NET_TIMEOUT)
-        if r.status_code != 200:
-            raise RuntimeError("search HTTP %d" % r.status_code)
+    for data in ahead([(lambda u=tmpl % q: genius_search(s, u)) for tmpl in SEARCH_URLS]):
+        if isinstance(data, Exception):
+            raise data
         out = []
-        for hit in song_hits(r.json()):
+        for hit in song_hits(data):
             artist = str(((hit.get("primary_artist") or {}).get("name")) or hit.get("artist_names") or "")
             low = artist.lower()
             if hit.get("instrumental") or ("genius" in low and ("translation" in low or "romaniz" in low or "перев" in low)):
@@ -1187,7 +1273,7 @@ def title_owner(s, title):
         (counts[top] >= 4 and counts[top] >= 1.5 * order[1]) else ""
 
 
-REPORT_TAG = "genius_lyrics_report"
+REPORT_TAG = "various_lyrics_report"
 
 
 def fmt_ms(ms):
@@ -1216,27 +1302,6 @@ def close_icon(ctx):
         return int(ctx.getResources().getIdentifier("ic_close_white", "drawable", ctx.getPackageName())) or 0
     except Exception:
         return 0
-
-
-def mp_port_token():
-    """The Yandex Music token saved in the MP port plugin, if it is installed (so it is not asked twice)."""
-    try:
-        import gc
-        import sys
-        for mod in list(sys.modules.values()):
-            if getattr(mod, "__id__", None) != "ym_to_channel":
-                continue
-            for name in dir(mod):
-                cls = getattr(mod, name, None)
-                if isinstance(cls, type) and issubclass(cls, BasePlugin) and cls is not BasePlugin:
-                    for obj in gc.get_referrers(cls):
-                        if type(obj) is cls:
-                            tok = str(obj.get_setting("ym_token", "") or "").strip()
-                            if tok:
-                                return tok
-    except Exception:
-        pass
-    return ""
 
 
 # ---------------------------------------------------------------- approximate timings for plain lyrics
@@ -1526,14 +1591,15 @@ class _StateHook(MethodHook):
             self.plugin.note("state hook: " + traceback.format_exc().splitlines()[-1])
 
 
-class GeniusLyricsPlugin(BasePlugin):
+class VariousLyricsPlugin(BasePlugin):
     def on_plugin_load(self):
         self.status = {"hook": "-", "last": tl("ещё ничего не искал"), "classes": "-"}
         self.gen = 0
         self.lock = threading.Lock()
         self._ours = None
         self.cur_sheet = None
-        self.dir = os.path.join(get_plugins_dir(), "genius_lyrics_data")
+        self._unhooks = []
+        self.dir = os.path.join(get_plugins_dir(), "various_lyrics_providers_data")
         try:
             os.makedirs(self.dir, exist_ok=True)
         except Exception:
@@ -1560,6 +1626,21 @@ class GeniusLyricsPlugin(BasePlugin):
 
     def on_plugin_unload(self):
         self.gen += 1
+        self.run = None
+        for h in list(getattr(self, "_unhooks", None) or []):
+            try:
+                self.unhook_method(h)
+            except Exception:
+                log(traceback.format_exc())
+        self._unhooks = []
+        self.note("unloaded", "hook")
+        lv = None
+        try:
+            lv = self.current_lv()
+        except Exception:
+            pass
+        if lv is not None:
+            ui(lambda: self.clear_report(lv))
         self._save_cache()
 
     # ---- settings
@@ -1573,15 +1654,23 @@ class GeniusLyricsPlugin(BasePlugin):
                    default=False),
             Switch(key="notice", text=tl("Показывать плашку «Текст: источник»"), default=True),
             Header(text=tl("Источники")),
-            Switch(key="src_file", text=tl("Текст из самого файла"), subtext=tl("Вшитый в mp3 / flac текст, без сети"), default=True),
-            Switch(key="src_lrclib", text="LRCLIB", subtext=tl("Под ход песни · нечёткий поиск"), default=True),
-            Switch(key="src_apple", text="Apple Music", subtext=tl("Под ход песни, часто по словам · через Binimum"), default=True),
-            Switch(key="src_yandex", text=tl("Яндекс Музыка"), subtext=tl("Под ход песни · нужен токен"), default=True),
+            Switch(key="src_yandex", text=tl("Яндекс Музыка"), subtext=tl("Под ход песни · нужен токен"),
+                   default=SRC_DEFAULTS["src_yandex"]),
             Input(key="ym_token", text=tl("Токен Яндекс Музыки"), default=""),
-            Switch(key="src_netease", text="NetEase", subtext=tl("Под ход песни · много зарубежной музыки"), default=True),
-            Switch(key="src_kugou", text="Kugou", subtext=tl("Под ход песни · зарубежная музыка"), default=True),
-            Switch(key="src_genius", text="Genius", subtext=tl("Обычный текст, если размеченного нигде нет"), default=True),
-            Switch(key="src_ovh", text="lyrics.ovh", subtext=tl("Обычный текст · запасной источник"), default=True),
+            Switch(key="src_kugou", text="KuGou", subtext=tl("Под ход песни · зарубежная музыка"), default=SRC_DEFAULTS["src_kugou"]),
+            Switch(key="src_genius", text="Genius", subtext=tl("Обычный текст, если размеченного нигде нет"),
+                   default=SRC_DEFAULTS["src_genius"]),
+            Switch(key="src_ovh", text="lyrics.ovh", subtext=tl("Обычный текст · запасной источник"), default=SRC_DEFAULTS["src_ovh"]),
+            Header(text=tl("Есть и в exteraGram")),
+            Switch(key="src_lrclib", text="LRCLIB", subtext=tl("Под ход песни · нечёткий поиск"), default=SRC_DEFAULTS["src_lrclib"]),
+            Switch(key="src_netease", text="NetEase Cloud Music", subtext=tl("Под ход песни · много зарубежной музыки"),
+                   default=SRC_DEFAULTS["src_netease"]),
+            Switch(key="src_apple", text="Binimum (Apple Music)", subtext=tl("Под ход песни, часто по словам"),
+                   default=SRC_DEFAULTS["src_apple"]),
+            Switch(key="src_file", text=tl("Текст из самого файла"), subtext=tl("Вшитый в mp3 / flac текст, без сети"),
+                   default=SRC_DEFAULTS["src_file"]),
+            Divider(text=tl("Клиент ищет их сам: Настройки плеера → Тексты из сети. Выключенные LRCLIB, NetEase и Binimum "
+                            "плагин всё равно спрашивает для sped up / slowed и ремиксов — этого в клиенте нет.")),
             Header(text=tl("Тайминги")),
             Switch(key="versions", text=tl("Тайминги другой версии"),
                    subtext=tl("Sped up / slowed растягиваются по длине, ремастеры — примерно"), default=True),
@@ -1700,11 +1789,15 @@ class GeniusLyricsPlugin(BasePlugin):
             for m in k.getDeclaredMethods():
                 if str(m.getName()) == "loadLyrics":
                     m.setAccessible(True)
-                    self.hook_method(m, _LoadHook(self))
+                    h = self.hook_method(m, _LoadHook(self))
+                    if h:
+                        self._unhooks.append(h)
                     hooked += 1
                 elif str(m.getName()) == "showLyricsState" and len(m.getParameterTypes()) == 1:
                     m.setAccessible(True)
-                    self.hook_method(m, _StateHook(self))
+                    h = self.hook_method(m, _StateHook(self))
+                    if h:
+                        self._unhooks.append(h)
             self.note("ok" if hooked else "loadLyrics not found", "hook")
         except Exception:
             self.note("error: " + traceback.format_exc().splitlines()[-1], "hook")
@@ -1794,7 +1887,7 @@ class GeniusLyricsPlugin(BasePlugin):
             self.status["time"] = "%.1f s" % (time.time() - t0)
             run["entry"], run["done"] = entry, True
             ui(lambda: self.apply(run))
-        threading.Thread(target=job, name="GeniusLyrics", daemon=True).start()
+        threading.Thread(target=job, name="Lyrics", daemon=True).start()
 
     def poll(self, run):
         """Fallback for players that do not report their state: wait until the lookup state stops changing."""
@@ -1916,25 +2009,29 @@ class GeniusLyricsPlugin(BasePlugin):
         s.headers.update({"User-Agent": UA})
         return s
 
-    def ym_token(self):
-        if not self.get_setting("src_yandex", True):
-            return ""
-        return str(self.get_setting("ym_token", "") or "").strip() or mp_port_token()
+    def src_on(self, name):
+        key = "src_" + name
+        return bool(self.get_setting(key, SRC_DEFAULTS.get(key, True)))
 
-    def online_sources(self, tok, plain=False):
-        """Names of the enabled online sources, in order."""
+    def ym_token(self):
+        if not self.src_on("yandex"):
+            return ""
+        return str(self.get_setting("ym_token", "") or "").strip()
+
+    def online_sources(self, tok, plain=False, extra=False):
+        """Names of the online sources to ask, in order. `extra`: the ones exteraGram has too are asked even when
+        switched off (sped up / slowed tracks and the original of a remix: the app does neither)."""
         out = []
-        if self.get_setting("src_lrclib", True):
-            out.append("lrclib")
-        if self.get_setting("src_apple", True):
-            out.append("apple")
+        for name in ("lrclib", "apple"):
+            if self.src_on(name) or (extra and name in CLIENT_SOURCES):
+                out.append(name)
         if tok:
             out.append("yandex")
-        if self.get_setting("src_netease", True):
+        if self.src_on("netease") or (extra and "netease" in CLIENT_SOURCES):
             out.append("netease")
-        if self.get_setting("src_kugou", True):
+        if self.src_on("kugou"):
             out.append("kugou")
-        if plain and self.get_setting("src_genius", True):
+        if plain and self.src_on("genius"):
             out.append("genius")
         return out
 
@@ -1956,53 +2053,71 @@ class GeniusLyricsPlugin(BasePlugin):
 
     def find(self, want, dur, path, rep=None):
         """find_one, then for an edit / remix with no lyrics of its own: the words of the original song (the same
-        artist, or the one artist the base title belongs to). `rep` gets [(source, ms, outcome, detail)]."""
+        artist first, then the one artist the base title belongs to). The original is looked up alongside the track
+        itself, the choice is the same as one after another. `rep` gets [(source, ms, outcome, detail)]."""
+        base = base_title(want["title"]) if want["title"] else ""
+        orig = Later(lambda: self.find_original(want, base, dur), "Lyrics-original") if base else None
         got = self.find_one(want, dur, path, rep)
-        if got or not want["title"]:
+        if got or orig is None:
             return got
-        base = base_title(want["title"])
-        if not base:
-            return None
-        tries = [{"artist": want["artist"], "title": base, "speed": want.get("speed")}] if want["artist"] else []
-        try:
-            owner = title_owner(self.session(), base)
-        except Exception:
-            owner = ""
-        if owner and (not want["artist"] or ratio_t(norm(owner), norm(want["artist"])) < 0.85):
-            tries.append({"artist": owner, "title": base, "speed": want.get("speed")})
-        errors = self.status.get("errors")
-        for w2 in tries:
+        return orig.get(ORIGINAL_WAIT)
+
+    def find_original(self, want, base, dur):
+        sp = want.get("speed")
+        same = None
+        if want["artist"]:
+            w1 = {"artist": want["artist"], "title": base, "speed": sp}
+            same = Later(lambda: (w1, self.find_one(w1, dur, None, quiet=True, extra=True)), "Lyrics-original")
+
+        def by_owner():
             try:
-                got = self.find_one(w2, dur, None)
+                owner = title_owner(self.session(), base)
             except Exception:
-                got = None
-            if got:
-                got["found"] = "%s — %s (%s)" % (w2["artist"], w2["title"], tl("оригинал"))
-                if got.get("synced") and not got.get("approx"):
-                    got["approx"] = True
-                return got
-        self.status["errors"] = errors
+                owner = ""
+            if owner and (not want["artist"] or ratio_t(norm(owner), norm(want["artist"])) < 0.85):
+                w2 = {"artist": owner, "title": base, "speed": sp}
+                return w2, self.find_one(w2, dur, None, quiet=True, extra=True)
+            return None
+        other = Later(by_owner, "Lyrics-original")
+        for job in (same, other):
+            res = job.get(ORIGINAL_WAIT) if job is not None else None
+            if not res or not res[1]:
+                continue
+            w2, got = res
+            got["found"] = "%s — %s (%s)" % (w2["artist"], w2["title"], tl("оригинал"))
+            if got.get("synced") and not got.get("approx"):
+                got["approx"] = True
+            return got
         return None
 
-    def find_one(self, want, dur, path, rep=None):
+    def find_one(self, want, dur, path, rep=None, quiet=False, extra=None):
         """In order: synced text in the file; a synced text of the same version online; of another version, adjusted;
-        plain text (file, Yandex, LRCLIB, Genius, lyrics.ovh). Every online source is asked at once in the
-        background, the answers are taken in that order, so the choice is the same as one by one, only sooner.
+        plain text (file, Yandex, LRCLIB, Apple, Genius, lyrics.ovh). Every online source is asked at once in the
+        background over its own connection and fetches its best match right away; the answers are taken in that
+        order, so the choice is the same as one by one, only sooner.
         {'src', 'synced' | 'lines', ...} or None; when every source failed, the errors are raised."""
         if not want["title"]:
             return None
+        if extra is None:
+            extra = bool(want.get("speed"))
         s = self.session()
         tok = self.ym_token()
         deadline = time.time() + FIND_DEADLINE
+        then = prefetch_synced(want, dur, tok)
         probes = {}
-        for name in self.online_sources(tok, plain=True):
-            probes[name] = Probe(name, lambda name=name: self.batches(name, self.session(), tok, want, dur))
-        if self.get_setting("src_ovh", True) and want["artist"]:
-            probes["ovh"] = Probe("ovh", lambda: [[{"src": "ovh", "lines": ovh_lines(self.session(), want)}]])
+        for name in self.online_sources(tok, plain=True, extra=extra):
+            probes[name] = Probe(name, lambda ss, name=name: self.batches(name, ss, tok, want, dur), self.session(),
+                                 None if name == "genius" else then)
+        if self.src_on("ovh") and want["artist"]:
+            probes["ovh"] = Probe("ovh", lambda ss: [[{"src": "ovh", "lines": ovh_lines(ss, want)}]], self.session())
+
+        def conn(c):
+            pr = probes.get(c.get("src"))
+            return pr.session_for(s) if pr is not None else s
         errors, pool = [], []
         file_lines = None
         try:
-            if path and self.get_setting("src_file", True):
+            if path and self.src_on("file"):
                 try:
                     emb = embedded_lyrics(path)
                     if emb and emb.get("synced"):
@@ -2019,7 +2134,7 @@ class GeniusLyricsPlugin(BasePlugin):
                     pool += batch
                     for c in ranked(batch, want, dur, "strict")[:3]:
                         try:
-                            got = cand_synced(s, c, tok)
+                            got = cand_synced(conn(c), c, tok)
                         except Exception as e:
                             errors.append("%s: %s" % (SOURCE_NAMES[name], e))
                             continue
@@ -2028,7 +2143,7 @@ class GeniusLyricsPlugin(BasePlugin):
             if self.get_setting("versions", True):
                 for c in ranked(pool, want, dur, "version")[:4]:
                     try:
-                        got = cand_synced(s, c, tok)
+                        got = cand_synced(conn(c), c, tok)
                     except Exception:
                         continue
                     fit = version_fit(want, c, dur)
@@ -2042,7 +2157,7 @@ class GeniusLyricsPlugin(BasePlugin):
                 if c["src"] not in ("yandex", "lrclib", "apple"):
                     continue
                 try:
-                    lines = cand_plain(s, c, tok)
+                    lines = cand_plain(conn(c), c, tok)
                 except Exception:
                     continue
                 if sum(1 for ln in lines if ln) >= 3:
@@ -2052,7 +2167,7 @@ class GeniusLyricsPlugin(BasePlugin):
                 for batch in pr.wait(deadline):
                     for c in ranked(batch, want, dur, "plain")[:2]:
                         try:
-                            lines = cand_plain(s, c, tok)
+                            lines = cand_plain(conn(c), c, tok)
                         except Exception as e:
                             pr.err = pr.err or e
                             continue
@@ -2070,40 +2185,47 @@ class GeniusLyricsPlugin(BasePlugin):
                 if pr.err is not None:
                     failed.append(name)
                     errors.append("%s: %s" % (SOURCE_NAMES.get(name, name), pr.err))
-            self.status["errors"] = "; ".join(errors) or "-"
+            text = "; ".join(errors) or "-"
+            if not quiet:
+                self.status["errors"] = text
             if probes and len(failed) == len(probes):
-                raise RuntimeError(self.status["errors"])
+                raise RuntimeError(text)
             return None
         finally:
             if rep is not None:
                 del rep[:]
                 for name, pr in probes.items():
-                    if pr.done.is_set() or pr.err is not None:
+                    if pr.found.is_set() or pr.err is not None:
                         kind, detail = pr.outcome()
                         rep.append((name, pr.ms or 0, kind, detail))
 
     def all_candidates(self, want, dur):
-        """Every option from every source for the hand-picked list: (kind, candidate), synced first."""
-        s = self.session()
+        """Every option from every source for the hand-picked list: (kind, candidate), synced first. All sources are
+        asked at once; the answers are taken in the usual order. Also gives each source's connection by name."""
         tok = self.ym_token()
+        deadline = time.time() + FIND_DEADLINE
+        probes = [Probe(name, lambda ss, name=name: self.batches(name, ss, tok, want, dur), self.session())
+                  for name in self.online_sources(tok, plain=True, extra=bool(want.get("speed")))]
+        ovh = None
+        if self.src_on("ovh") and want["artist"]:
+            ovh = Probe("ovh", lambda ss: [ovh_lines(ss, want)], self.session())
         pool, seen = [], set()
-        for name in self.online_sources(tok, plain=True):
-            try:
-                for batch in self.batches(name, s, tok, want, dur):
-                    for c in batch:
-                        if c["id"] not in seen:
-                            seen.add(c["id"])
-                            pool.append(c)
-            except Exception as e:
-                log("%s: %s" % (name, e))
-        if self.get_setting("src_ovh", True) and want["artist"]:
-            try:
-                lines = ovh_lines(s, want)
-                if sum(1 for ln in lines if ln) >= 3:
-                    pool.append({"src": "ovh", "id": "ovh", "title": want["title"], "artist": want["artist"],
-                                 "plain": "\n".join(lines)})
-            except Exception as e:
-                log("ovh: %s" % e)
+        for pr in probes:
+            for batch in list(pr.wait(deadline)):
+                for c in batch:
+                    if c["id"] not in seen:
+                        seen.add(c["id"])
+                        pool.append(c)
+            if pr.err is not None:
+                log("%s: %s" % (pr.name, pr.err))
+        if ovh is not None:
+            got = ovh.wait(deadline)
+            lines = got[0] if got else []
+            if sum(1 for ln in lines if ln) >= 3:
+                pool.append({"src": "ovh", "id": "ovh", "title": want["title"], "artist": want["artist"],
+                             "plain": "\n".join(lines)})
+            if ovh.err is not None:
+                log("ovh: %s" % ovh.err)
         rank = {"synced": 0, "version": 1, "plain": 2}
         out, same = [], set()
         for c in pool:
@@ -2117,9 +2239,11 @@ class GeniusLyricsPlugin(BasePlugin):
             same.add(twin)
             out.append((0 if artist_ok else 1, rank[kind], -sc, kind, c))
         out.sort(key=lambda x: x[:3])
-        return [(x[3], x[4]) for x in out[:20]], s
+        return [(x[3], x[4]) for x in out[:20]], {pr.name: pr.s for pr in probes}
 
     def materialize(self, s, want, dur, kind, c):
+        if isinstance(s, dict):
+            s = s.get(c.get("src")) or self.session()
         tok = self.ym_token()
         if kind in ("synced", "version"):
             got = cand_synced(s, c, tok)
@@ -2156,7 +2280,7 @@ class GeniusLyricsPlugin(BasePlugin):
             e2["synced"], e2["approx"], e2["auto"] = times, True, "loudness" if env else "length"
             self.put(key, e2)
             ui(lambda: self.fill(lv, e2, gen, refill=True))
-        threading.Thread(target=job, name="GeniusLyrics-approx", daemon=True).start()
+        threading.Thread(target=job, name="Lyrics-approx", daemon=True).start()
 
     # ---- «Current track» in the settings
     def show_current(self):
@@ -2344,7 +2468,7 @@ class GeniusLyricsPlugin(BasePlugin):
                 self.toast("%s: %s" % (tl("ошибка сети"), e))
                 return
             ui(lambda: self.show_candidates(cur, want, cands, s))
-        threading.Thread(target=job, name="GeniusLyrics-pick", daemon=True).start()
+        threading.Thread(target=job, name="Lyrics-pick", daemon=True).start()
 
     def show_candidates(self, cur, want, cands, s):
         from ui.alert import AlertDialogBuilder
@@ -2386,7 +2510,7 @@ class GeniusLyricsPlugin(BasePlugin):
                         self.fill(lv, entry, self.gen, refill=True)
                         self.approx_later(lv, cur, cur["key"], entry, self.gen)
                 ui(go)
-            threading.Thread(target=job, name="GeniusLyrics-pick", daemon=True).start()
+            threading.Thread(target=job, name="Lyrics-pick", daemon=True).start()
         b.set_items(labels, on_item)
         b.set_negative_button(tl("Закрыть"), lambda bb, w: bb.dismiss())
         b.show()
