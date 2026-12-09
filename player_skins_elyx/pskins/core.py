@@ -22,7 +22,7 @@ from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaCon
 
 
 
-VERSION = "0.8.23"
+VERSION = "0.8.24"
 
 PKG = "com.exteragram.messenger.player"
 SHEET = "com.exteragram.messenger.player.MusicPlayerSheet"
@@ -44,7 +44,7 @@ FONT_FILES = {
     "soundcloud": ("inter.ttf", "ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf"),
 }
 DEEZER_SEARCH = "https://api.deezer.com/search/artist"
-MYWAVE_POST = "https://t.me/floppamother_bio/11"
+MYWAVE_POST = "https://t.me/floppamother_bio/55"
 MD3_URL = "https://t.me/exteraSettings?s=md3Styles"
 WAVE_BINS = 250
 DAY = 86400.0
