@@ -22,7 +22,7 @@ from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaCon
 
 
 
-VERSION = "0.8.25"
+VERSION = "0.8.26"
 
 PKG = "com.exteragram.messenger.player"
 SHEET = "com.exteragram.messenger.player.MusicPlayerSheet"
@@ -102,11 +102,11 @@ STR = {
                   "Своя реализация по мотивам Spicy Lyrics, слова подсвечиваются приблизительно",
                   "Animated lyrics: word highlight, blurred lines, cover background, tap a line to seek. "
                   "Our own take inspired by Spicy Lyrics, words are lit approximately"),
-    "motion": ("Текст качается под музыку", "Lyrics move with the music"),
-    "motion_sub": ("Живой текст слегка покачивается, как камера в руках, в темпе песни. На быстрых треках (от 130 BPM) "
-                   "ещё и мягко толкается на каждый бит. Темп определяется по самому файлу, примерно",
-                   "The animated lyrics sway a little, like a handheld camera, at the song's tempo. On fast tracks "
-                   "(130 BPM and up) they also nudge on every beat. The tempo is found from the file itself, approximately"),
+    "motion": ("Текст чуть плывёт под музыку", "Lyrics drift with the music"),
+    "motion_sub": ("Живой текст едва заметно плывёт, как камера в руках, в темпе песни. "
+                   "Темп определяется по самому файлу, примерно",
+                   "The animated lyrics drift ever so slightly, like a handheld camera, at the song's tempo. "
+                   "The tempo is found from the file itself, approximately"),
     "swipe_sub": ("Свайп вниз в начале текста возвращает к плееру", "Swipe down at the top of the lyrics to go back to the player"),
     "reopen": ("Откройте плеер заново, чтобы увидеть изменения", "Reopen the player to see the changes"),
     "from_channel": ("Играет из канала", "Playing from Channel"),

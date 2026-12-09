@@ -210,15 +210,8 @@ class LiveLyrics:
     BLUR_LEVELS = 5
     BLUR_DP = 1.7
     FADE_DP = 64
-    SHAKE_BPM = 130.0
-    SHAKE_STRENGTH = 7.0
-    SHAKE_DOUBLED_MID = 0.85
-    SWAY_X_DP, SWAY_Y_DP, SWAY_DEG = 1.8, 1.4, 0.25
-    SWAY_BEATS = (9.1, 7.15, 11.7)
-    KICK_DP = 2.4
-    KICK_SIDE_DP = 0.8
-    KICK_MS = 260
-    KICK_EASE = 1.3
+    SWAY_X_DP, SWAY_Y_DP, SWAY_DEG = 0.7, 0.5, 0.08
+    SWAY_BEATS = (14.0, 11.0, 18.0)
 
     @_t("LiveLyrics.__init__")
     def __init__(self, ctrl):
@@ -265,13 +258,10 @@ class LiveLyrics:
         self.tempo_at = 0.0
         self.tempo_jobs = set()
         self.grid = None
-        self.shake = False
         self.sway = []
         self.sway_bpm = None
         self.sway_paused = False
         self.sway_at = 0.0
-        self.last_beat = None
-        self.kick_side = 1
         try:
             from android.os import Build
             self.blur_ok = int(Build.VERSION.SDK_INT) >= 31
@@ -883,7 +873,7 @@ class LiveLyrics:
             self.stop_motion()
         return wait
 
-    # ---- motion: a handheld sway at the tempo, and a light kick on every beat of fast tracks
+    # ---- motion: a barely visible handheld drift at the song's tempo
     @_t("LiveLyrics.motion_enabled")
     def motion_enabled(self):
         ts, on = self.motion_cache
@@ -895,7 +885,7 @@ class LiveLyrics:
 
     @_t("LiveLyrics.motion", True)
     def motion(self, pos, paused, wait):
-        """Runs from the frame; returns the sleep, shortened so the next beat is not missed."""
+        """Runs from the frame: follows the track's tempo and pauses the drift with the music."""
         now = time.time()
         if now >= self.tempo_at:
             self.tempo_at = now + 1.0
@@ -914,32 +904,7 @@ class LiveLyrics:
                         an.resume()
                 except Exception:
                     _dexc("LiveLyrics.motion:pause")
-        g = self.grid
-        if not g or not self.shake or paused:
-            return wait
-        t = pos / 1000.0
-        nb = g.next_beat(t - 0.06)
-        if nb <= t + 0.008:
-            if nb != self.last_beat:
-                self.last_beat = nb
-                if not self.free:
-                    self.kick_beat()
-            nb = g.next_beat(t + 0.009)
-        return max(8, min(wait, (nb - t) * 1000.0 / max(0.25, self.speed) + 1))
-
-    @_t("LiveLyrics.kick_beat", True)
-    def kick_beat(self):
-        box = self.box
-        try:
-            from android.view.animation import DecelerateInterpolator
-            self.kick_side = -self.kick_side
-            box.animate().cancel()
-            box.setTranslationY(F(P(self.KICK_DP)))
-            box.setTranslationX(F(P(self.KICK_SIDE_DP) * self.kick_side))
-            box.animate().translationY(F(0)).translationX(F(0)).setDuration(jlong(self.KICK_MS)) \
-                .setInterpolator(DecelerateInterpolator(F(self.KICK_EASE))).start()
-        except Exception:
-            log_exc("live kick")
+        return wait
 
     @_t("LiveLyrics.start_sway")
     def start_sway(self, bpm):
@@ -951,7 +916,8 @@ class LiveLyrics:
             from android.view.animation import AccelerateDecelerateInterpolator
             beat = 60.0 / max(70.0, min(150.0, float(bpm or 100.0)))
             sv = self.sv
-            parts = (("translationX", float(P(self.SWAY_X_DP))), ("translationY", float(P(self.SWAY_Y_DP))),
+            dens = float(A.density)
+            parts = (("translationX", self.SWAY_X_DP * dens), ("translationY", self.SWAY_Y_DP * dens),
                      ("rotation", self.SWAY_DEG))
             anims = []
             for (prop, amp), beats in zip(parts, self.SWAY_BEATS):
@@ -990,7 +956,6 @@ class LiveLyrics:
     def stop_motion(self):
         if self.sway:
             self.cancel_sway(True)
-        self.last_beat = None
 
     @_t("LiveLyrics.check_track")
     def check_track(self):
@@ -1006,8 +971,6 @@ class LiveLyrics:
         if key != self.tempo_key:
             self.tempo_key = key
             self.grid = None
-            self.shake = False
-            self.last_beat = None
             store = getattr(self.c.p, "tempos", None)
             res = store.data.get(key) if store is not None else None
             if res and res.get("v") != TEMPO_V:
@@ -1063,10 +1026,7 @@ class LiveLyrics:
         self.grid = grid if grid is not None else False
         if grid is None:
             return
-        self.shake = (grid.bpm >= self.SHAKE_BPM and grid.strength >= self.SHAKE_STRENGTH
-                      and (not grid.doubled or grid.mid >= self.SHAKE_DOUBLED_MID))
-        log("tempo %.1f bpm, strength %.1f%s -> %s" % (grid.bpm, grid.strength, " (doubled)" if grid.doubled else "",
-                                                     "beat kicks" if self.shake else "sway only"))
+        log("tempo %.1f bpm, strength %.1f%s" % (grid.bpm, grid.strength, " (doubled)" if grid.doubled else ""))
         if self.sway:
             self.cancel_sway(True)
             self.sway_at = time.time() + 0.5
