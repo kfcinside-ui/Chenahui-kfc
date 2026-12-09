@@ -213,10 +213,12 @@ class LiveLyrics:
     SHAKE_BPM = 130.0
     SHAKE_STRENGTH = 7.0
     SHAKE_DOUBLED_MID = 0.85
-    SWAY_X_DP, SWAY_Y_DP, SWAY_DEG = 2.6, 2.0, 0.35
-    SWAY_BEATS = (7.0, 5.5, 9.0)
-    KICK_DP = 3.5
-    KICK_SIDE_DP = 1.2
+    SWAY_X_DP, SWAY_Y_DP, SWAY_DEG = 1.8, 1.4, 0.25
+    SWAY_BEATS = (9.1, 7.15, 11.7)
+    KICK_DP = 2.4
+    KICK_SIDE_DP = 0.8
+    KICK_MS = 260
+    KICK_EASE = 1.3
 
     @_t("LiveLyrics.__init__")
     def __init__(self, ctrl):
@@ -934,8 +936,8 @@ class LiveLyrics:
             box.animate().cancel()
             box.setTranslationY(F(P(self.KICK_DP)))
             box.setTranslationX(F(P(self.KICK_SIDE_DP) * self.kick_side))
-            box.animate().translationY(F(0)).translationX(F(0)).setDuration(jlong(190)) \
-                .setInterpolator(DecelerateInterpolator(F(1.6))).start()
+            box.animate().translationY(F(0)).translationX(F(0)).setDuration(jlong(self.KICK_MS)) \
+                .setInterpolator(DecelerateInterpolator(F(self.KICK_EASE))).start()
         except Exception:
             log_exc("live kick")
 
