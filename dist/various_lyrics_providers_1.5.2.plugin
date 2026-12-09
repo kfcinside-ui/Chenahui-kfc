@@ -2,7 +2,7 @@ __id__ = "various_lyrics_providers"
 __name__ = "Тексты из разных источников · Various Lyrics Providers"
 __description__ = "Подставляет текст песни в плеер exteraGram, когда у трека нет своего текста и встроенный поиск ничего не нашёл.\n\nИсточники, которых нет в клиенте:\n• Яндекс Музыка — текст под ход песни (нужен ваш токен)\n• KuGou — текст под ход песни, много зарубежной музыки\n• Genius — обычный текст\n• lyrics.ovh — обычный текст, запасной источник\n\nЕсть и в exteraGram, поэтому в плагине выключены по умолчанию:\n• LRCLIB\n• NetEase Cloud Music\n• Apple Music через Binimum\n• текст, вшитый в mp3 / flac\nLRCLIB, NetEase и Apple Music плагин всё равно спрашивает для sped up / slowed и ремиксов — этого в клиенте нет.\n\nВозможности:\n• Название чистится от «(Official Video)», «[Lyrics]», Spotify-id и подобного; транслит («Korol i Shut») и трек без исполнителя («Kendrick Lamar Bitch, Don't Kill My Vibe») узнаются\n• Sped up / slowed и другие версии трека получают тайминги оригинала с подгонкой; у эдитов и ремиксов без своего текста берётся текст оригинала\n• Обычный текст получает примерные тайминги по длине строк и громкости трека\n• Настройки → «Текущий трек»: выбрать другой текст, сдвинуть тайминги или разметить строки вручную по ходу песни\n• Все серверы опрашиваются параллельно; пока текст ищется, под индикатором загрузки идёт секундомер каждого сайта (можно выключить), на странице «Текст не найден» он виден всегда\n• Найденные тексты сохраняются, повторно сеть не нужна\n\n———\n\nFills in lyrics in the exteraGram player when a track has none of its own and the built-in search found nothing.\n\nSources the app does not have:\n• Yandex Music — time-synced (needs your token)\n• KuGou — time-synced, lots of international music\n• Genius — plain lyrics\n• lyrics.ovh — plain lyrics, fallback\n\nAlso built into exteraGram, so off by default here:\n• LRCLIB\n• NetEase Cloud Music\n• Apple Music via Binimum\n• lyrics embedded in mp3 / flac\nLRCLIB, NetEase and Apple Music are still asked for sped up / slowed tracks and remixes — the app does not do that.\n\nFeatures:\n• Titles are cleaned of «(Official Video)», «[Lyrics]», Spotify ids etc.; transliterated names and tracks with no artist tag are recognised\n• Sped up / slowed and other versions get the original's timings, adjusted; edits and remixes with no lyrics of their own get the original's words\n• Plain lyrics get approximate timings from line lengths and the track's loudness\n• Settings → «Current track»: pick other lyrics, shift the timings or time the lines by hand while the song plays\n• Every server is asked in parallel; while lyrics load, a stopwatch per site runs under the loading indicator (can be turned off), and the «Lyrics not found» page always shows it\n• Found lyrics are cached"
 __author__ = "@floppamother, Claude opus5.5"
-__version__ = "1.5.1"
+__version__ = "1.5.2"
 __icon__ = "FloppatmotherSet/0"
 __app_version__ = ">=13.1.1"
 __sdk_version__ = ">=1.4.6.1"
@@ -149,6 +149,7 @@ EN = {
     "Размечено строк: %d из %d": "Lines timed: %d of %d",
     "ответил": "answered",
     "текст найден": "lyrics found",
+    "текст сохранён": "lyrics saved",
     "не понадобился": "not needed",
     "Оригинал трека": "Original song",
     "Секундомер серверов при загрузке": "Server stopwatch while loading",
@@ -1311,7 +1312,24 @@ def report_label(name, ms, kind, detail):
         return "✓ %s · %s · %s" % (src, fmt_ms(ms), tl("текст найден"))
     if kind == "skipped":
         return "%s · %s · %s" % (src, fmt_ms(ms), tl("не понадобился"))
+    if kind == "saved":
+        return "✓ %s · %s" % (src, tl("текст сохранён"))
     return "%s · %s · %s" % (src, fmt_ms(ms), tl("нет текста"))
+
+
+class Saved:
+    """Rows for a result saved earlier, when nothing is asked now: the source of the saved lyrics, or the server
+    times saved with a «not found»."""
+
+    def __init__(self, entry):
+        self.t0 = self.end = time.time()
+        self.entry = entry or {}
+
+    def rows(self, now=None):
+        e = self.entry
+        if e.get("lines") or e.get("synced"):
+            return [(e.get("src") or "?", 0, "saved", "")]
+        return [tuple(r) for r in e.get("report") or []]
 
 
 class Live:
@@ -1667,6 +1685,7 @@ class VariousLyricsPlugin(BasePlugin):
         self.cur_sheet = None
         self._unhooks = []
         self._boxes = {}
+        self.lookup = None
         self.dir = os.path.join(get_plugins_dir(), "various_lyrics_providers_data")
         try:
             os.makedirs(self.dir, exist_ok=True)
@@ -1922,28 +1941,37 @@ class VariousLyricsPlugin(BasePlugin):
         self.cur_sheet = sheet
         self.gen += 1
         run = {"gen": self.gen, "cur": cur, "sheet": sheet, "settled": False, "done": False, "applied": False,
-               "entry": None, "n": 0, "last": None, "same": 0}
+               "entry": None, "n": 0, "last": None, "same": 0, "t0": time.time()}
         self.run = run
         try:
-            lv = get_field(sheet, "lyricsView")
-            self.clear_report(lv)
-            self.drop_live(lv)
+            self.clear_report(get_field(sheet, "lyricsView"))
         except Exception:
             pass
         self.start_lookup(run)
         ui(lambda: self.poll(run), POLL_MS)
         if run.get("live") is not None:
             ui(lambda: self.tick(run))
+        else:
+            self.status["stopwatch"] = "no rows"
 
     def start_lookup(self, run):
+        """The player asks again for the same track (the file finished downloading, the lyrics panel was opened):
+        the lookup already running is joined, its stopwatches go on; a finished one shows its last rows."""
         cur = run["cur"]
         key = cur["key"]
+        lk = getattr(self, "lookup", None)
+        same = lk is not None and lk["key"] == key
+        if same and not lk["done"]:
+            run["live"] = lk["live"]
+            return
         hit = self.cache.get(key)
         if hit is not None and self.fresh(hit):
             run["entry"], run["done"] = hit, True
+            run["live"] = lk["live"] if same else Saved(hit)
             return
         path = local_path(cur["mo"])
         live = run["live"] = Live()
+        lk = self.lookup = {"key": key, "live": live, "done": False}
 
         def job():
             want = self.want_of(cur)
@@ -1962,8 +1990,11 @@ class VariousLyricsPlugin(BasePlugin):
                 entry = {"report": rep, "error": str(e)}
             self.status["time"] = "%.1f s" % (time.time() - t0)
             live.finish(entry)
-            run["entry"], run["done"] = entry, True
-            ui(lambda: self.apply(run))
+            lk["done"] = True
+            for r in (run, getattr(self, "run", None)):
+                if r is not None and r["cur"]["key"] == key and not r["done"]:
+                    r["entry"], r["done"] = entry, True
+                    ui(lambda r=r: self.apply(r))
         threading.Thread(target=job, name="Lyrics", daemon=True).start()
 
     def poll(self, run):
@@ -2036,24 +2067,30 @@ class VariousLyricsPlugin(BasePlugin):
             attached = bool(lv.isAttachedToWindow())
         except Exception:
             attached = True
-        if not attached or time.time() - live.t0 > TICK_MAX:
+        if not attached or time.time() - run.get("t0", live.t0) > TICK_MAX:
             self.drop_live(lv)
+            self.status["stopwatch"] = "stopped (%s)" % ("closed" if not attached else "time")
             return
         st = self.lv_state(lv)
         if st == STATE_LOADED or self.player_has_own(lv):
             self.drop_live(lv)
+            self.status["stopwatch"] = "lyrics shown"
             return
         loading = st == self.st_loading
         try:
+            rows = live.rows()
             if loading and self.get_setting("live_ping", True):
-                self.show_live(lv, live.rows())
+                self.show_live(lv, rows)
+                self.status["stopwatch"] = "loading, %d rows" % len(rows)
             else:
                 self.drop_live(lv)
+                self.status["stopwatch"] = "state %d, %d rows" % (st, len(rows))
             if not loading and st in self.st_settled and not run["applied"]:
-                self.show_report(lv, live.rows())
+                self.show_report(lv, rows)
         except Exception:
-            log(traceback.format_exc().splitlines()[-1])
-        if run["done"] and not loading:
+            self.status["stopwatch"] = "error: " + traceback.format_exc().splitlines()[-1]
+            log(self.status["stopwatch"])
+        if run["done"] and (st in self.st_settled or st == STATE_LOADED):
             return
         ui(lambda: self.tick(run), TICK_MS)
 
@@ -2101,8 +2138,8 @@ class VariousLyricsPlugin(BasePlugin):
         lp = FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL)
         lp.topMargin = top
         box = self.rows_box(lv, lv, LIVE_TAG, rows, lp)
-        cur = box.getLayoutParams() if box is not None else None
-        if cur is not None and int(cur.topMargin) != top:
+        cur = self._boxes[LIVE_TAG][3]
+        if int(cur.topMargin) != top:
             cur.topMargin = top
             box.setLayoutParams(cur)
 
@@ -2175,7 +2212,7 @@ class VariousLyricsPlugin(BasePlugin):
                 parent.addView(box, index, lp)
             else:
                 parent.addView(box, lp)
-            boxes[tag] = (box, icons, tvs)
+            boxes[tag] = (box, icons, tvs, lp)
         tvs = boxes[tag][2]
         for tv, text in zip(tvs, labels):
             if str(tv.getText()) != text:
