@@ -41,7 +41,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.14"
+VERSION = "2.3.15"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -462,6 +462,13 @@ EN = {
         "A counter of tracks played in a row at the bottom of the panel and in the player",
     "Каналы-источники": "Source channels",
     "Добавить Избранное": "Add Saved Messages",
+    "Добавить музыку профиля": "Add your profile music",
+    "Треки, закреплённые в вашем профиле, станут источником волны и попадут в «Нравится»": "Tracks pinned to your profile become a wave source and go to Liked",
+    "Музыка профиля": "Profile music",
+    "Музыка профиля уже в источниках": "Profile music is already a source",
+    "музыка профиля не поддерживается": "profile music is not supported by this app version",
+    "%d треков · синхронизируется с профилем": "%d tracks · synced with your profile",
+
     "Музыка из ваших «Избранных» станет источником волны": "Music from your Saved Messages becomes a wave source",
     "%d треков": "%d tracks",
     "индексируется: %d из %d": "indexing: %d of %d",
@@ -509,7 +516,7 @@ def tier_line(i):
 def ch_title(ch):
     from .tg import is_saved_ch
     title = (ch or {}).get("title")
-    return tl(title) if title and is_saved_ch(ch) else title
+    return tl(title) if title and int((ch or {}).get("id", 0) or 0) < 0 else title
 _LOG_RING = []
 _DEBUG = {"on": False, "logger": None}
 _SECRET_RE = re.compile(r"(api_key|api_sig|session_key|token|secret|\bsk)=[^&\s'\")]+", re.I)

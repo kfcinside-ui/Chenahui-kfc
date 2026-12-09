@@ -360,6 +360,28 @@ class Catalog:
             if added:
                 self.jf.touch()
         return added
+    def set_entries(self, cid, entries):
+        key = str(int(cid))
+        with self.jf.lock:
+            old = self.jf.data["tracks"].get(key, [])
+            before = {int(e[0]) for e in old}
+            lst = []
+            now_ids = set()
+            for mid, m in entries:
+                mid = int(mid)
+                if mid in now_ids:
+                    continue
+                now_ids.add(mid)
+                lst.append([mid, m.get("a", ""), m.get("t", ""), int(m.get("d", 0)), int(m.get("v", 0)), int(m.get("dt", 0))])
+            self.jf.data["tracks"][key] = lst
+            self._known.pop(key, None)
+            self.jf.touch()
+        gone = before - now_ids
+        if gone:
+            with self.mem_lock:
+                for mid in gone:
+                    self.memory.pop("%d:%d" % (int(cid), mid), None)
+        return len(now_ids - before), len(gone)
     def remove_entry(self, pk):
         try:
             cid, mid = pk.split(":")

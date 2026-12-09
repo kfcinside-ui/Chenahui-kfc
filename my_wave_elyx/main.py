@@ -1046,7 +1046,8 @@ class MyWavePlugin(BasePlugin):
             toast_info(tl("Волна остановлена"))
         self._panel_refresh()
     def _refresh_stale_channels(self):
-        stale = [ch for ch in list(self.catalog.channels.values()) if not ch.get("ml") and time.time() - ch.get("ts", 0) > 6 * 3600]
+        stale = [ch for ch in list(self.catalog.channels.values()) if not ch.get("ml")
+                 and time.time() - ch.get("ts", 0) > (1800 if is_profile_ch(ch) else 6 * 3600)]
         if not stale:
             return
         def bg():
@@ -1058,7 +1059,7 @@ class MyWavePlugin(BasePlugin):
     def _index_depth(self):
         return INDEX_ALL
     def _needs_deep(self, ch):
-        if ch.get("ml"):
+        if ch.get("ml") or is_profile_ch(ch):
             return False
         depth = self._index_depth()
         if depth > int(ch.get("depth_seen", 0)):
@@ -1294,6 +1295,9 @@ class MyWavePlugin(BasePlugin):
             if not ch:
                 return
             acc = int(ch.get("acc", 0))
+            if is_profile_ch(ch):
+                self._index_profile(ch)
+                return
             try:
                 chat = self.tg.get_chat(acc, ch)
                 if chat is None:
@@ -1360,6 +1364,8 @@ class MyWavePlugin(BasePlugin):
     def _index_channel(self, ch, quick=False):
         if ch.get("ml"):
             return 0
+        if is_profile_ch(ch):
+            return self._index_profile(ch)
         acc = int(ch.get("acc", 0))
         cid = int(ch["id"])
         depth = self._index_depth()
@@ -1436,6 +1442,77 @@ class MyWavePlugin(BasePlugin):
             return 0
         finally:
             self.index_state.pop(cid, None)
+    def _index_profile(self, ch):
+        acc = int(ch.get("acc", 0))
+        cid = int(ch["id"])
+        state = {"total": 0, "pages": 0}
+        self.index_state[cid] = state
+        try:
+            docs = self.tg.saved_music(acc, state)
+            uid = self_user_id(acc)
+            now = int(time.time())
+            entries = []
+            msgs = {}
+            for i, doc in enumerate(docs):
+                msg = profile_msg(acc, doc, uid)
+                meta = extract_meta(msg)
+                if meta is None:
+                    continue
+                meta["dt"] = now - i
+                did = int(doc.id)
+                entries.append((did, meta))
+                msgs[did] = msg
+            prev = {int(e[0]) for e in self.catalog.jf.data["tracks"].get(str(cid), [])}
+            added, removed = self.catalog.set_entries(cid, entries)
+            for did, msg in msgs.items():
+                self.catalog.remember("%d:%d" % (cid, did), msg)
+            ch["ts"] = now
+            ch["end"] = True
+            ch.pop("err", None)
+            self.catalog.jf.touch()
+            self.catalog.rebuild()
+            self._profile_likes([m for did, m in entries if did not in prev])
+            wlog("музыка профиля: %d треков, +%d, -%d" % (len(entries), added, removed))
+            return added
+        except TgError as e:
+            ch["err"] = e.text
+            self.catalog.jf.touch()
+            wlog("музыка профиля: ошибка %s" % e.text)
+            return 0
+        except Exception:
+            ch["err"] = "сбой индексации"
+            wlog_exc("profile music")
+            return 0
+        finally:
+            self.index_state.pop(cid, None)
+    def _profile_likes(self, metas):
+        liked = 0
+        for m in metas:
+            a, t = m.get("a", ""), m.get("t", "")
+            tk, ak = track_key(a, t), artist_key(a)
+            if not tk or self.profile.is_liked(tk) or self.profile.is_disliked(tk):
+                continue
+            self.profile.record(tk, ak, a, t, "like")
+            with self.engine.lock:
+                self.engine._learn(tk, ak, "like")
+            liked += 1
+        if liked:
+            with self.engine.lock:
+                self.engine._refresh_sv()
+            if self.active:
+                self._invalidate_tentative()
+        return liked
+    def add_profile_music(self, *args):
+        acc = UserConfig.selectedAccount
+        cid = profile_cid(acc)
+        if self.catalog.channel(cid):
+            toast_info(tl("Музыка профиля уже в источниках"))
+            return
+        ch = self.catalog.add_channel(cid, acc, "Музыка профиля", "")
+        ch["kind"] = PROFILE_KIND
+        self.catalog.jf.touch()
+        self._start_index(ch)
+        self._panel_refresh()
     def _warm_similar(self, limit=10):
         if not self.sim.source():
             return
@@ -2653,6 +2730,10 @@ class MyWavePlugin(BasePlugin):
             rows.append(Text(text=tl("Добавить Избранное"), icon="msg_saved",
                              subtext=tl("Музыка из ваших «Избранных» станет источником волны"),
                              on_click=lambda v: ui(self.add_saved)))
+        if hasattr(self, "catalog") and not self.catalog.channel(profile_cid(UserConfig.selectedAccount)):
+            rows.append(Text(text=tl("Добавить музыку профиля"), icon="msg_openprofile",
+                             subtext=tl("Треки, закреплённые в вашем профиле, станут источником волны и попадут в «Нравится»"),
+                             on_click=lambda v: ui(self.add_profile_music)))
         rows.append(Text(text=tl("Из Music Library"), icon="msg_filled_data_music", subtext=self._ml_summary(),
                          create_sub_fragment=self._ml_page))
         channels = sorted([c for c in self.catalog.channels.values() if not c.get("ml")],
@@ -2663,11 +2744,13 @@ class MyWavePlugin(BasePlugin):
             st = self.index_state.get(cid)
             if st:
                 sub = tl("индексируется: %d из %d") % (self.catalog.channel_count(cid), st.get("total", 0))
+            if is_profile_ch(ch) and not st:
+                sub = tl("%d треков · синхронизируется с профилем") % self.catalog.channel_count(cid)
             if ch.get("username"):
                 sub = "@%s · %s" % (ch["username"], sub)
             if ch.get("err"):
                 sub += " · " + tl(str(ch["err"]))
-            rows.append(Text(text=str(ch_title(ch) or cid), subtext=sub, icon="msg_saved" if cid < 0 else "msg_channel",
+            rows.append(Text(text=str(ch_title(ch) or cid), subtext=sub, icon="msg_openprofile" if is_profile_ch(ch) else "msg_saved" if cid < 0 else "msg_channel",
                              on_click=lambda v, cid=cid: ui(lambda: self.ui_channel_dialog(cid))))
         rows += [
             Text(text=tl("Обновить все каналы"), on_click=lambda v: self.reindex_all()),

@@ -87,7 +87,25 @@ SAVED_PEER = "saved"
 def saved_cid(acc):
     return -(int(acc) + 1)
 def is_saved_ch(ch):
-    return bool(ch) and int(ch.get("id", 0)) < 0
+    return bool(ch) and int(ch.get("id", 0)) < 0 and ch.get("kind") != PROFILE_KIND
+PROFILE_KIND = "profile"
+def profile_cid(acc):
+    return -(int(acc) + 1001)
+def is_profile_ch(ch):
+    return bool(ch) and ch.get("kind") == PROFILE_KIND
+def profile_msg(acc, doc, uid=None):
+    uid = int(uid or self_user_id(acc))
+    peer = TLRPC.TL_peerUser()
+    peer.user_id = uid
+    msg = TLRPC.TL_message()
+    msg.id = int(SharedConfig.getLastLocalId())
+    msg.peer_id = peer
+    msg.from_id = peer
+    msg.dialog_id = uid
+    msg.date = int(time.time())
+    msg.media = TLRPC.TL_messageMediaDocument()
+    msg.media.document = doc
+    return msg
 def self_user_id(acc):
     try:
         return int(UserConfig.getInstance(int(acc)).getClientUserId())
@@ -106,6 +124,13 @@ def mo_key(mo):
     except Exception:
         acc = UserConfig.selectedAccount
     if did and did == self_user_id(acc):
+        if mid < 0:
+            try:
+                doc = mo.getDocument()
+                if doc is not None:
+                    return "%d:%d" % (profile_cid(acc), int(doc.id))
+            except Exception:
+                pass
         return "%d:%d" % (saved_cid(acc), mid)
     return "d%d:%d" % (did, mid)
 def mo_meta(mo):
@@ -224,6 +249,36 @@ class TgApi:
         res = self.call_retry(req, account)
         self.put_entities(account, res)
         return to_list(res.messages), getattr(res, "count", 0)
+    def saved_music(self, account, state=None, limit=100):
+        cls = getattr(TLRPC, "TL_getSavedMusic", None)
+        if cls is None:
+            raise TgError("музыка профиля не поддерживается")
+        docs = []
+        seen = set()
+        total = None
+        for _ in range(50):
+            req = cls()
+            req.id = TLRPC.TL_inputUserSelf()
+            req.offset = len(docs)
+            req.limit = limit
+            req.hash = 0
+            res = self.call_retry(req, account)
+            got = list(to_list(getattr(res, "documents", None) or []))
+            if total is None or getattr(res, "count", None) is not None:
+                total = int(getattr(res, "count", 0) or 0)
+            if state is not None:
+                state["total"] = total
+                state["pages"] = state.get("pages", 0) + 1
+            fresh = 0
+            for doc in got:
+                if doc is None or int(doc.id) in seen:
+                    continue
+                seen.add(int(doc.id))
+                docs.append(doc)
+                fresh += 1
+            if not got or not fresh or len(docs) >= total:
+                break
+        return docs
     def get_messages(self, account, chat, mids):
         req = TLRPC.TL_channels_getMessages()
         req.channel = self.input_channel(chat)
@@ -330,6 +385,10 @@ __all__ = [
     'SAVED_PEER',
     'saved_cid',
     'is_saved_ch',
+    'PROFILE_KIND',
+    'profile_cid',
+    'is_profile_ch',
+    'profile_msg',
     'self_user_id',
     'mo_key',
     'mo_meta',
