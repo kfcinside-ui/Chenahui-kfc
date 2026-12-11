@@ -511,8 +511,10 @@ class MyWavePlugin(BasePlugin):
             except Exception:
                 continue
         label_res = jclass("org.telegram.messenger.R$string").MainTabsChats
-        tab = tab_cls.createMainTab(bar.getContext(), provider, icon, label_res)
+        make = getattr(tab_cls, "createMainNavigationTab", None) or tab_cls.createMainTab
+        tab = make(bar.getContext(), provider, icon, label_res)
         tab.setText(tl("Волна"))
+        tab.setContentDescription(tl("Волна"))
         plugin = self
         if getattr(self, "_tab_click", None) is None:
             class _Click(dynamic_proxy(jclass("android.view.View$OnClickListener"))):

@@ -42,7 +42,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.17"
+VERSION = "2.3.18"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500

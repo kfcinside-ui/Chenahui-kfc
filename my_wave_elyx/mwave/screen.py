@@ -1517,7 +1517,8 @@ class WaveScreen:
         row.addView(col, self._lp(-1, -2, 16, (self.dp(40), 0, self.dp(8), 0)))
         if fact is not None:
             self._click(row, lambda: self._open_fact(sig[2]), refresh=False)
-        self._add(row, h=self.dp(self.HINT_H), top=16 if not (sig[0] and sig[2]) else 16 + self.LOWER)
+        row.setMinimumHeight(self.dp(self.HINT_H))
+        self._add(row, h=-2, top=16 if not (sig[0] and sig[2]) else 16 + self.LOWER)
         self._sw_hint = row if (sig[0] and sig[2]) else None
         if self._sw_hint is not None:
             self._swipe_listen([row])
@@ -2354,6 +2355,8 @@ class WaveScreen:
             if deep is not None:
                 box.setBackground(self._round(_sgn(0xFF03131C), radius))
                 iv = ImageView(self.ctx)
+                iv.setAdjustViewBounds(True)
+                iv.setMaxHeight(self.dp(100))
                 iv.setScaleType(ImageView.ScaleType.FIT_XY)
                 iv.setImageBitmap(deep)
                 box.addView(iv, self._lp(-1, -1))
@@ -2375,12 +2378,13 @@ class WaveScreen:
         box.setClipToOutline(True)
         col = LinearLayout(self.ctx)
         col.setOrientation(1)
-        col.setPadding(self.dp(20), self.dp(12), self.dp(20), self.dp(12))
+        col.setPadding(self.dp(20), self.dp(11), self.dp(20), self.dp(10))
         col.addView(self._text(tl("Серия · %s") % tier_name(tier), 13, dim, "medium"), self._llp(-1, -2))
         line = LinearLayout(self.ctx)
         line.setOrientation(0)
         line.setGravity(16)
         num = self._text(str(n), 40, hi, "black")
+        num.setIncludeFontPadding(False)
         if top:
             num.setShadowLayer(jfloat(float(self.dp(8))), jfloat(0.0), jfloat(0.0), jint(_with_alpha(ABYSS_INK, 0.6)))
         line.addView(num, self._llp(-2, -2))
@@ -2411,7 +2415,8 @@ class WaveScreen:
         plus = self._text("+1", 15, hi, "black", center=True)
         plus.setAlpha(jfloat(0.0))
         box.addView(plus, self._lp(self.dp(48), self.dp(24), 53, (0, self.dp(10), self.dp(14), 0)))
-        self._add(box, h=self.dp(100), top=10)
+        box.setMinimumHeight(self.dp(100))
+        self._add(box, h=-2, top=10)
         if holder is not None:
             self._drift_bubbles(holder)
         if fill is not None:
