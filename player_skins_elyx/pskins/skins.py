@@ -101,6 +101,7 @@ class SpotifySkin(Skin):
         c.add("next", "next", 39, 48, c.act_next)
         c.add("like", "plus_circle", 34.6, 44, c.act_like)
         c.add("dislike", "x", 38.4, 44, c.act_dislike)
+        c.want("dislike", False)
         c.add("devices", "devices", 25.5, 40, c.act_cast)
         c.add("share", "share", 24, 40, c.act_share)
         c.add("queue", "queue", 21, 40, c.act_queue)
@@ -331,6 +332,7 @@ class YandexSkin(Skin):
     menu_items = ("playlist", "order", "speed")
     fade_main = ("avatar0", "avatar1", "vibe")
     like_icons = ("heart", "icon2", "heart_fill", "icon_main", False)
+    canvas_video = True
 
     @_t("YandexSkin.__init__")
     def __init__(self, ctrl):
@@ -339,6 +341,33 @@ class YandexSkin(Skin):
         self.photo_for = None
         self.avatar_src = {}
         self.swoosh_size = None
+        self.page_for = None
+        self.page_w = 0
+        self.canvas_ok = None
+
+    @_t("YandexSkin.canvas_layout", True)
+    def canvas_layout(self, rect, f):
+        """A video background fades the cover out right where it is; in lyrics/queue it stays as the small cover."""
+        c = self.c
+        cover = c.o["coverView"]
+        if self.canvas_ok is None:
+            self.canvas_ok = hasattr(cover, "setCanvasLayout")
+        if not self.canvas_ok:
+            return
+        if self.page_for is not c.geo:
+            L = c.L
+            self.page_for = c.geo
+            self.page_w = int(L.getMeasuredWidth()) - int(L.getPaddingLeft()) - int(L.getPaddingRight())
+        cover.setCanvasLayout(F(rect[0]), F(rect[1]), F(rect[2]), F(rect[3]), F(f), F(self.page_w))
+
+    @_t("YandexSkin.force_dark", True)
+    def force_dark(self):
+        """Dark palette over the video background, as exteraGram does: white text on a darkened video."""
+        c = self.c
+        try:
+            return bool(jfield(SHEET, "canvasShown").getBoolean(c.sheet)) and c.mode() == 0
+        except Exception:
+            return False
 
     @_t("YandexSkin.palette")
     def palette(self, stats, dark):

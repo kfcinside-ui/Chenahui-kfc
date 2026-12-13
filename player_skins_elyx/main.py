@@ -387,6 +387,9 @@ class PlayerSkinsPlugin(BasePlugin):
         if style == STYLE_SOUNDCLOUD:
             items.append(Switch(key="real_wave", text=T("wave"), subtext=T("wave_sub"), default=True))
         items.append(Switch(key="mini_" + name, text=T("mini"), default=self.per_style("mini"), on_change=self._changed))
+        if style in (STYLE_SPOTIFY, STYLE_SOUNDCLOUD):
+            items.append(Switch(key="vibe_" + name, text=T("vibe_btn"), subtext=T("vibe_btn_sub"),
+                                default=self.per_style("vibe"), on_change=self._changed))
         if style == STYLE_SPOTIFY:
             items.append(Switch(key="swipe_lyrics", text=T("swipe"), subtext=T("swipe_sub"), default=True))
             items.append(Switch(key="spicy_lyrics", text=T("spicy"), subtext=T("spicy_sub"), default=True))
@@ -541,6 +544,7 @@ class PlayerSkinsPlugin(BasePlugin):
         self._hook(sheet, "setMode", after=lambda c, p: c.update_state())
         self._hook(sheet, "updateHeader", after=lambda c, p: c.hide_stock_header())
         self._hook(sheet, "updateRhythm", after=self._no_rhythm)
+        self._hook_canvas(sheet)
         self._hook(sheet, "showMenu", before=self._menu_flag, sheet_only=False)
         self._hook(layout, "onDetachedFromWindow", after=self._detached, layout=True)
         options = find_class(ITEM_OPTIONS)
@@ -560,6 +564,32 @@ class PlayerSkinsPlugin(BasePlugin):
             self._hook(mini, "bind", after=self._mini_bind, sheet_only=False)
             self._hook(mini, "onStyleApplied", after=self._mini_style, sheet_only=False)
         log("hooks: %s" % self.hooks_ok)
+
+    @_t("PlayerSkinsPlugin._hook_canvas")
+    def _hook_canvas(self, sheet):
+        """exteraGram 13.2.2 track video backgrounds: only the Yandex skin shows them, and none hides the controls."""
+        try:
+            A.init()
+            own = set((str(m.getName()), len(m.getParameterTypes())) for m in jclass_obj(SHEET).getDeclaredMethods())
+        except Exception:
+            log_exc("canvas init")
+            return
+        if ("isCanvasRole", 1) in own:
+            self._hook(sheet, "isCanvasRole", before=self._canvas_role)
+        if ("canBeImmersive", 0) in own:
+            self._hook(sheet, "canBeImmersive", before=self._no_immersive)
+
+    @_t("PlayerSkinsPlugin._canvas_role")
+    def _canvas_role(self, ctrl, param):
+        if ctrl.active and not ctrl.skin.canvas_video:
+            from java.lang import Boolean
+            param.setResult(Boolean.FALSE)
+
+    @_t("PlayerSkinsPlugin._no_immersive")
+    def _no_immersive(self, ctrl, param):
+        if ctrl.active:
+            from java.lang import Boolean
+            param.setResult(Boolean.FALSE)
 
     @_t("PlayerSkinsPlugin._hook_back")
     def _hook_back(self):

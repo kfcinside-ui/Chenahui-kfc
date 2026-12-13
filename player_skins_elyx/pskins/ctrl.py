@@ -281,8 +281,10 @@ class Ctrl:
 
     @_t("Ctrl.vibe_enabled")
     def vibe_enabled(self):
-        """The wave card is always there; whether the streak replaces it is My Wave's own setting."""
-        return True
+        """The wave card; Yandex always has it, Spotify and SoundCloud have a switch. The streak comes with it."""
+        if self.skin.key == "yandex":
+            return True
+        return bool(self.p.per_style("vibe"))
 
     @_t("Ctrl._press")
     def _press(self, view, action):
@@ -616,7 +618,7 @@ class Ctrl:
 
     @_t("Ctrl.refresh_colors")
     def refresh_colors(self, animated):
-        pal = self.skin.palette(self.stats(), self.dark)
+        pal = self.skin.palette(self.stats(), self.dark or self.skin.force_dark())
         self.pal = pal
         base = get_private_field(self.sheet, "colors")
         pc = base.copy()
@@ -981,7 +983,16 @@ class Ctrl:
             self.skin.active_changed(active)
         except Exception:
             log_exc("skin active")
+        self.sync_canvas()
         self.L.requestLayout()
+
+    @_t("Ctrl.sync_canvas")
+    def sync_canvas(self):
+        """Lets exteraGram 13.2.2+ re-check its track video background after the skin turned on or off."""
+        try:
+            call(self.sheet, SHEET, "syncCanvas")
+        except Exception:
+            _dexc("Ctrl.sync_canvas")
 
     @_t("Ctrl.on_layout", True)
     def on_layout(self):
@@ -1226,8 +1237,10 @@ class Ctrl:
         f = clamp01(float(jfield(SHEET, "modeProgress").getFloat(sheet)))
         cover = self.o["coverView"]
         a, b = self.skin.cover_rect(g), g["cover_c"]
-        cover.setCoverRect(F(lerp(a[0], b[0], f)), F(lerp(a[1], b[1], f)), F(lerp(a[2], b[2], f)), F(lerp(a[3], b[3], f)), F(f))
+        rect = (lerp(a[0], b[0], f), lerp(a[1], b[1], f), lerp(a[2], b[2], f), lerp(a[3], b[3], f))
+        cover.setCoverRect(F(rect[0]), F(rect[1]), F(rect[2]), F(rect[3]), F(f))
         cover.setHideProgress(F(1.0 if self.skin.cover_hidden else 0.0))
+        self.skin.canvas_layout(rect, f)
         shift = self.skin.title_shift() * (1.0 - f)
         t, ar = g["title"], g["artist"]
         main_t = (t[0] + shift, t[1], t[2] - shift, t[3])
@@ -1600,6 +1613,8 @@ class Ctrl:
                 self.skin.release()
             except Exception:
                 log_exc("skin release")
+            self.closed = True
+            self.sync_canvas()
         self.closed = True
 
 

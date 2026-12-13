@@ -22,7 +22,7 @@ from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaCon
 
 
 
-VERSION = "0.8.27"
+VERSION = "0.8.28"
 
 PKG = "com.exteragram.messenger.player"
 SHEET = "com.exteragram.messenger.player.MusicPlayerSheet"
@@ -71,6 +71,9 @@ STR = {
     "theme_light": ("Светлая", "Light"),
     "theme_tg": ("Как в Telegram", "Same as Telegram"),
     "mini": ("Оформлять мини-плеер", "Style the mini player"),
+    "vibe_btn": ("Кнопка «Моя волна»", "My Wave button"),
+    "vibe_btn_sub": ("Кнопка и серия Моей волны в плеере. Выключите, чтобы убрать",
+                     "My Wave button and streak in the player. Turn off to remove them"),
     "wave": ("Настоящая форма волны", "Real waveform"),
     "wave_sub": ("Считается по файлу трека, пока считается — имитация",
                  "Computed from the track file, an imitation is shown meanwhile"),
@@ -272,9 +275,9 @@ def _dbg_header():
         except Exception as e:
             out.append("%s: <%s>" % (label, _tn(e)))
     part("hooks", lambda: p.hooks_ok)
-    part("style", lambda: "style=%s theme=%s fonts=%s mini=%s photos=%s timer=%s others=%s" % (
+    part("style", lambda: "style=%s theme=%s fonts=%s mini=%s photos=%s timer=%s others=%s vibe=%s" % (
         p.style(), p.get_setting("theme", 0), p.fonts_enabled(), p.per_style("mini"), p.photos_enabled(),
-        p.timer_enabled(), p.hide_others()))
+        p.timer_enabled(), p.hide_others(), p.per_style("vibe")))
     part("controller", lambda: "none" if p.ctrl is None else "active=%s closed=%s fails=%s" % (
         p.ctrl.active, p.ctrl.closed, p.ctrl.fails))
     part("my wave", lambda: "found" if p.mywave() is not None else "not found")

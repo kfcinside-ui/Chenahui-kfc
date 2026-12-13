@@ -43,6 +43,7 @@ class Skin:
     fade_main = ()
     like_icons = ("heart", "icon", "heart_fill", "accent", False)
     back_to_main = False
+    canvas_video = False
 
     @_t("Skin.__init__")
     def __init__(self, ctrl):
@@ -96,6 +97,16 @@ class Skin:
     @_t("Skin.transitions")
     def transitions(self, g, f):
         pass
+
+    @_t("Skin.canvas_layout", True)
+    def canvas_layout(self, rect, f):
+        """Where exteraGram's track video background (13.2.2+) shrinks the cover to. Only skins with canvas_video use it."""
+        pass
+
+    @_t("Skin.force_dark", True)
+    def force_dark(self):
+        """True while the skin needs its dark palette whatever the theme, e.g. over a video background."""
+        return False
 
     @_t("Skin.track_changed")
     def track_changed(self, mo):
