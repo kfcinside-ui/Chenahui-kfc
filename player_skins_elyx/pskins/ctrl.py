@@ -677,7 +677,7 @@ class Ctrl:
         if b is None or self.pal is None:
             return
         off, off_key, on, on_key, bicolor = self.skin.like_icons
-        liked = bool(self.p.is_liked())
+        liked = bool(self.p.heart_on(self))
         prev, prev_track = getattr(b, "liked", None), getattr(b, "liked_track", None)
         b.liked, b.liked_track = liked, self.track_id
         # animate only a change the user just made on this same track, not a track switch or a recolor

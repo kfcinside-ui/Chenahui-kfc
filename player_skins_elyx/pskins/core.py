@@ -22,7 +22,7 @@ from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaCon
 
 
 
-VERSION = "0.8.31"
+VERSION = "0.8.32"
 
 PKG = "com.exteragram.messenger.player"
 SHEET = "com.exteragram.messenger.player.MusicPlayerSheet"
@@ -148,6 +148,9 @@ STR = {
     "pl_title": ("Сохранить в", "Saved in"),
     "pl_done": ("Готово", "Done"),
     "pl_liked": ("Любимое", "Liked Songs"),
+    "pl_profile": ("В профиль", "To profile"),
+    "pl_profile_sub_on": ("В профиле · нажмите, чтобы убрать", "On your profile · tap to remove"),
+    "pl_profile_sub_off": ("Показать в профиле Telegram", "Show on your Telegram profile"),
     "pl_liked_sub_on": ("В любимом · нажмите, чтобы убрать", "In Liked · tap to remove"),
     "pl_liked_sub_off": ("Избранное / Моя волна", "Saved Messages / My Wave"),
     "pl_new": ("Добавить плейлист", "New playlist"),

@@ -1344,7 +1344,7 @@ class PlayerSkinsPlugin(BasePlugin):
                 return row
 
             def on_liked_tap(set_checked, sub_tv):
-                self.toggle_like(ctrl, own_mo)
+                self.toggle_like(ctrl, own_mo, plain=True)
                 ui(ctrl.update_state, 50)
                 now_liked = self.is_liked(own_mo)
                 set_checked(now_liked)
@@ -1367,6 +1367,23 @@ class PlayerSkinsPlugin(BasePlugin):
                 None if (is_ya or is_sc) else (T("pl_liked_sub_on") if liked_now else T("pl_liked_sub_off")),
                 liked_now, on_liked_tap
             ))
+
+            if not (is_ya or is_sc) and self.can_profile(ctrl, mo):
+                def on_profile_tap(set_checked, sub_tv, pmo=mo):
+                    save = not bool(ctrl.actions.isInProfile(pmo))
+                    def done():
+                        now = bool(ctrl.actions.isInProfile(pmo))
+                        set_checked(now)
+                        if sub_tv is not None:
+                            sub_tv.setText(T("pl_profile_sub_on") if now else T("pl_profile_sub_off"))
+                        ui(ctrl.update_state, 50)
+                    ctrl.actions.setInProfile(pmo, save, JRunnable(done))
+                in_prof = bool(ctrl.actions.isInProfile(mo))
+                lst.addView(make_row(
+                    "person", rgb(0x509BF5), WHITE, T("pl_profile"),
+                    T("pl_profile_sub_on") if in_prof else T("pl_profile_sub_off"),
+                    in_prof, on_profile_tap
+                ))
 
             pls = self.playlists.data if isinstance(self.playlists.data, list) else []
             for pl in pls:
@@ -1485,15 +1502,44 @@ class PlayerSkinsPlugin(BasePlugin):
             self.saved.data[key] = int(time.time())
             self.saved.save_async()
 
+    @_t("PlayerSkinsPlugin.can_profile")
+    def can_profile(self, ctrl, mo):
+        """The track can go to the Telegram profile through the native player actions."""
+        acts = getattr(ctrl, "actions", None)
+        if acts is None or not hasattr(acts, "setInProfile") or not hasattr(acts, "isInProfile"):
+            return False
+        if mo is None or ctrl.noforwards() or mo.getDocument() is None:
+            return False
+        return int(mo.eventId) == 0 and int(mo.getId()) > -2000000000
+
+    @_t("PlayerSkinsPlugin.in_profile")
+    def in_profile(self, ctrl, mo=None):
+        """The track is in the Telegram profile music."""
+        mo = mo if mo is not None else playing()
+        if not self.can_profile(ctrl, mo):
+            return False
+        return bool(ctrl.actions.isInProfile(mo))
+
+    @_t("PlayerSkinsPlugin.heart_on")
+    def heart_on(self, ctrl=None):
+        """Lit heart: the playing track is liked or saved to the Telegram profile."""
+        if self.is_liked():
+            return True
+        return ctrl is not None and self.in_profile(ctrl)
+
     @_t("PlayerSkinsPlugin.toggle_like")
-    def toggle_like(self, ctrl, mo=None):
+    def toggle_like(self, ctrl, mo=None, plain=False):
+        """Like or unlike. plain=True asks My Wave for a plain like whatever its like button mode is."""
         other = mo is not None and not self._is_playing(mo)
         mo, key = self.track_key(mo)
         if mo is None:
             return
         wave = self.mywave()
         if wave is not None and not other:
-            wave.action_like()
+            if plain and hasattr(wave, "like_mode"):
+                wave.action_like(0)
+            else:
+                wave.action_like()
             return
         if wave is not None and hasattr(wave, "api_toggle_like"):
             wave.api_toggle_like(str(mo.getMusicAuthor() or ""), str(mo.getMusicTitle() or ""))
