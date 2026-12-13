@@ -470,13 +470,23 @@ class YandexSkin(Skin):
         g["artist_c"] = (cl + P(87), ry + P(35.9) - P(13), W - P(93) - P(112) + P(12), P(26))
         g["share_c"] = C(cl + W - P(88), ry + P(26), P(40), P(40))
         g["more_c"] = C(cl + W - P(40), ry + P(26), P(40), P(40))
-        st, sb = ry + P(52) + P(16), sy - P(28)
+        g["drop"] = drop = card_top + P(51.6) / 2.0 - pills
+        st, sb = ry + P(52) + P(16), sy + drop - P(28)
         g["stage"] = (cl, st, W, max(P(64), sb - st))
         return g
 
+    DROP = ("seek", "time", "duration", "dislike", "prev", "play", "next", "like", "repeat", "lyrics", "download")
+
     @_t("YandexSkin.moving")
     def moving(self, g):
-        return {"share": (g["share"], g["share_c"]), "more": (g["more"], g["more_c"])}
+        """In lyrics and queue the wave card is gone, so the controls slide down into its place."""
+        out = {"share": (g["share"], g["share_c"]), "more": (g["more"], g["more_c"])}
+        drop = g.get("drop", 0.0)
+        for name in self.DROP:
+            rect = g.get(name)
+            if rect is not None:
+                out[name] = (rect, (rect[0], rect[1] + drop) + tuple(rect[2:]))
+        return out
 
     @_t("YandexSkin.colors")
     def colors(self, pal, pc):

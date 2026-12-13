@@ -1250,6 +1250,11 @@ class Ctrl:
         tr = {}
         for name, (main, comp) in self.skin.moving(g).items():
             view = self.btn[name].view if name in self.btn else self.el.get(name)
+            if view is None:
+                if name == "seek" and self.seek is not None:
+                    view = self.seek.box
+                else:
+                    view = self.v.get(name)
             if view is not None:
                 tx, ty = (comp[0] - main[0]) * f, (comp[1] - main[1]) * f
                 tr[name] = (tx, ty)
