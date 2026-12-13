@@ -22,7 +22,7 @@ from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaCon
 
 
 
-VERSION = "0.8.28"
+VERSION = "0.8.29"
 
 PKG = "com.exteragram.messenger.player"
 SHEET = "com.exteragram.messenger.player.MusicPlayerSheet"
