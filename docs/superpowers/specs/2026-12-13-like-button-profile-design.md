@@ -36,7 +36,9 @@
 
 «В профиле ли трек» = `getSavedMusicIds().ids.contains(doc.id)`.
 
-В Player Skins есть `ctrl.actions` (родной `PlayerActions`): там вызываем его `setInProfile` / `isInProfile`. My Wave делает тот же запрос сам. Если родного метода нет, Player Skins делает так же, как My Wave.
+В Player Skins есть `ctrl.actions` (родной `PlayerActions`): там вызываем его `setInProfile` / `isInProfile`. My Wave делает тот же запрос сам. Если у `ctrl.actions` нет этих методов, строка «В профиль» не показывается. Решение исполнителя: на exteraGram >= 13.2.2, минимальной версии Player Skins, они есть всегда.
+
+В окне «+» строка «Любимое» ставит обычный «Нравится» при любом режиме кнопки: для профиля там своя строка. Решение исполнителя.
 
 ## Подходы
 
