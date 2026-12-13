@@ -36,90 +36,6 @@ __id__ = "player_skins"
 
 # ---------------------------------------------------------------- plugin
 
-def theme_sheet_colors():
-    """Colors of the current Telegram theme for sheets opened outside the player."""
-    def col(name, fallback):
-        try:
-            from org.telegram.ui.ActionBar import Theme
-            return sgn(int(Theme.getColor(getattr(Theme, name))))
-        except Exception:
-            return rgb(fallback)
-    bg = col("key_dialogBackground", 0x1C1C1E)
-    fg = col("key_dialogTextBlack", 0xFFFFFF)
-    return {
-        "bg": bg,
-        "fg": fg,
-        "sub": col("key_dialogTextGray3", 0x8E8E93),
-        "box": mix(bg, fg, 0.08),
-        "accent": col("key_windowBackgroundWhiteBlueText", 0x4FA3F7),
-        "ink": col("key_featuredStickers_buttonText", 0xFFFFFF),
-    }
-
-
-class _LiteCtrl:
-    """Stand-in for the player controller when the «Save to» sheet is opened outside the player."""
-    def __init__(self, plugin, act, mo, notify=None):
-        self.p = plugin
-        self.act = act
-        self.mo = mo
-        self.notify = notify
-        self.pal = {}
-        self.actions = None
-        self.sheet = None
-
-    def bind_sheet(self, sheet):
-        self.sheet = sheet
-
-    def activity(self):
-        return self.act
-
-    def font(self, weight):
-        return self.p.fonts.get(SpotifySkin.FONT, weight, self.p.fonts_enabled())
-
-    def bulletin(self, text):
-        sheet = self.sheet
-        try:
-            if sheet is not None and sheet.isShowing():
-                from org.telegram.ui.Components import BulletinFactory
-                from org.telegram.messenger import R as R_tg
-                try:
-                    factory = sheet.getBulletinFactory()
-                except Exception:
-                    factory = BulletinFactory.of(sheet.getContainer(), None)
-                factory.createSimpleBulletin(R_tg.raw.info, text).show()
-                return
-        except Exception:
-            log_exc("lite bulletin")
-        if self.notify is not None:
-            try:
-                self.notify(text)
-                return
-            except Exception:
-                log_exc("lite notify")
-        try:
-            from android.widget import Toast
-            Toast.makeText(self.act, str(text), 0).show()
-        except Exception:
-            log_exc("lite toast")
-            toast(text)
-
-    def noforwards(self):
-        try:
-            if bool(getattr(self.mo.messageOwner, "noforwards", False)):
-                return True
-            did = int(self.mo.getDialogId())
-            if did < 0:
-                from org.telegram.messenger import MessagesController
-                chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(A.Long.valueOf(-did))
-                return bool(chat is not None and getattr(chat, "noforwards", False))
-        except Exception:
-            log_exc("lite noforwards")
-        return False
-
-    def update_state(self):
-        pass
-
-
 MINI_LINE_TAG = "pskins_mini_line"
 MINI_STEP_MS = 100
 MINI_IDLE_MS = 1000
@@ -250,8 +166,6 @@ class PlayerSkinsPlugin(BasePlugin):
         self.mywave_inst = None
         self.mywave_miss_at = 0.0
         self.mywave_gc_at = 0.0
-        self.ml_inst = None
-        self.ml_miss_at = 0.0
         self.wave_jobs = set()
         self.mini_lines = []
         self.mini_gen = 0
@@ -904,28 +818,6 @@ class PlayerSkinsPlugin(BasePlugin):
                 icon="msg_channel",
                 on_click=lambda v, did=did, title=title: self._remove_playlist(did, title),
             ))
-        rows += self._catalog_rows()
-        return rows
-
-    def _catalog_rows(self):
-        """Channels of the Music Library catalog, listed for reference under the plugin's own playlists."""
-        ml = self.music_library()
-        if ml is None or not hasattr(ml, "api_catalog"):
-            return []
-        try:
-            cat = ml.api_catalog()
-        except Exception:
-            log_exc("music library catalog")
-            return []
-        if not cat:
-            return []
-        rows = [Header(text=T("pl_catalog") % len(cat))]
-        for c in cat:
-            n = int(c.get("count", -1))
-            sub = (T("pl_tracks") % n) if n >= 0 else T("pl_catalog_loading")
-            if c.get("u"):
-                sub += " · @" + str(c["u"])
-            rows.append(Text(text=str(c.get("title") or c.get("u") or ""), subtext=sub, icon="msg_channel"))
         return rows
 
     def _settings_activity(self):
@@ -1128,18 +1020,6 @@ class PlayerSkinsPlugin(BasePlugin):
         except Exception:
             log_exc("send copy direct")
         return False
-
-    def remove_from_ml(self, ctrl, ml, mpl, cid, mid):
-        try:
-            res = ml.api_remove_track(mpl["id"], cid, mid)
-        except Exception:
-            log_exc("remove from music library")
-            res = None
-        if res == "removed":
-            ctrl.bulletin(T("pl_track_removed") % mpl["name"])
-        else:
-            ctrl.bulletin(T("pl_remove_fail") % mpl["name"])
-        return res
 
     def remove_from_playlist(self, ctrl, pl, mo, done):
         """Second tap on a channel playlist: deletes the track's copies from that channel."""
@@ -1511,45 +1391,6 @@ class PlayerSkinsPlugin(BasePlugin):
                     in_pl, on_pl_tap
                 ))
 
-            ml = self.music_library()
-            if ml is not None:
-                try:
-                    ml_lists = ml.api_lists()
-                except Exception:
-                    ml_lists = []
-                cid, mid = self._ml_ids(mo)
-                for mpl in ml_lists:
-                    try:
-                        has = bool(cid) and bool(ml.api_has_track(mpl["id"], cid, mid))
-                    except Exception:
-                        has = False
-                    count = {"n": len(mpl.get("tracks") or [])}
-
-                    def on_ml_tap(set_checked, sub_tv, mpl=mpl, count=count):
-                        try:
-                            now_has = bool(cid) and bool(ml.api_has_track(mpl["id"], cid, mid))
-                        except Exception:
-                            now_has = False
-                        if now_has and hasattr(ml, "api_remove_track"):
-                            if self.remove_from_ml(ctrl, ml, mpl, cid, mid) == "removed":
-                                set_checked(False)
-                                count["n"] = max(0, count["n"] - 1)
-                                if sub_tv is not None:
-                                    sub_tv.setText(T("pl_ml_sub") % count["n"])
-                            return
-                        res = self.add_to_ml(ctrl, ml, mpl, own_mo)
-                        if res in ("added", "exists"):
-                            set_checked(True)
-                        if res == "added":
-                            count["n"] += 1
-                            if sub_tv is not None:
-                                sub_tv.setText(T("pl_ml_sub") % count["n"])
-                    lst.addView(make_row(
-                        "note", box_col, fg_col, str(mpl.get("name") or ""),
-                        None if is_ya else (T("pl_ml_sub") % count["n"]),
-                        has, on_ml_tap
-                    ))
-
             if not (is_ya or is_sc):
                 add_new_row()
 
@@ -1606,90 +1447,6 @@ class PlayerSkinsPlugin(BasePlugin):
             return int(cur.getDialogId()) == int(mo.getDialogId()) and int(cur.getId()) == int(mo.getId())
         except Exception:
             return False
-
-    def api_save_sheet(self, act, mo, notify=None):
-        """«Save to» sheet for any music message, used by Music Library's «+»."""
-        if mo is None or act is None:
-            return False
-        try:
-            self.show_playlist_sheet(_LiteCtrl(self, act, mo, notify), mo, STYLE_SPOTIFY, theme_sheet_colors())
-            return True
-        except Exception:
-            log_exc("api save sheet")
-            return False
-
-    @_t("PlayerSkinsPlugin.music_library")
-    def music_library(self):
-        try:
-            inst = self.ml_inst
-            if inst is not None:
-                if inst.api_alive():
-                    return inst
-                self.ml_inst = None
-            now = time.time()
-            if now - self.ml_miss_at < 5.0:
-                return None
-            self.ml_miss_at = now
-            module = next((m for m in list(sys.modules.values()) if getattr(m, "__id__", None) == "music_library"), None)
-            cls = getattr(module, "MusicLibraryPlugin", None) if module is not None else None
-            if cls is None:
-                return None
-            import gc
-            for obj in gc.get_referrers(cls):
-                if type(obj) is cls and hasattr(obj, "api_lists"):
-                    try:
-                        if obj.api_alive():
-                            self.ml_inst = obj
-                            return obj
-                    except Exception:
-                        pass
-        except Exception:
-            log_exc("music library lookup")
-        return None
-
-    def _ml_ids(self, mo):
-        try:
-            did = int(mo.getDialogId())
-            if did >= 0:
-                return 0, 0
-            from org.telegram.messenger import MessagesController, ChatObject
-            chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(A.Long.valueOf(-did))
-            if chat is None or not ChatObject.isChannel(chat):
-                return 0, 0
-            return -did, int(mo.getId())
-        except Exception:
-            return 0, 0
-
-    @_t("PlayerSkinsPlugin.add_to_ml")
-    def add_to_ml(self, ctrl, ml, mpl, mo=None):
-        mo = mo if mo is not None else playing()
-        cid, mid = self._ml_ids(mo) if mo is not None else (0, 0)
-        if not cid:
-            ctrl.bulletin(T("pl_ml_channel_only"))
-            return None
-        u = ""
-        try:
-            from org.telegram.messenger import MessagesController, ChatObject
-            chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(A.Long.valueOf(cid))
-            u = str(ChatObject.getPublicUsername(chat) or "") if chat is not None else ""
-        except Exception:
-            u = ""
-        try:
-            dur = int(float(mo.getDuration()))
-        except Exception:
-            dur = 0
-        track = {"u": u or "c%d" % cid, "c": cid, "m": mid, "a": str(mo.getMusicAuthor() or ""),
-                 "t": str(mo.getMusicTitle() or ""), "d": dur}
-        try:
-            res = ml.api_add_track(mpl["id"], track)
-        except Exception:
-            log_exc("add to music library")
-            return None
-        if res == "added":
-            ctrl.bulletin(T("pl_added") % mpl["name"])
-        elif res == "exists":
-            ctrl.bulletin(T("pl_already") % mpl["name"])
-        return res
 
     @_t("PlayerSkinsPlugin.track_key")
     def track_key(self, mo=None):

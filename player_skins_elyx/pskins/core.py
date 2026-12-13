@@ -22,7 +22,7 @@ from org.telegram.messenger import ApplicationLoader, AndroidUtilities, MediaCon
 
 
 
-VERSION = "0.8.30"
+VERSION = "0.8.31"
 
 PKG = "com.exteragram.messenger.player"
 SHEET = "com.exteragram.messenger.player.MusicPlayerSheet"
@@ -166,14 +166,10 @@ STR = {
     "pl_tap_remove": ("Нажмите, чтобы убрать из списка", "Tap to remove from list"),
     "pl_removed": ("Плейлист «%s» убран", "Removed playlist %s"),
     "pl_empty": ("Плейлисты не выбраны", "No playlists selected"),
-    "pl_catalog": ("Каталог Music Library (%d)", "Music Library catalog (%d)"),
-    "pl_catalog_loading": ("треки загружаются…", "tracks are loading…"),
     "pl_ya_title": ("Добавить в плейлист", "Add to playlist"),
     "pl_ya_fav": ("Мне нравится", "My Favorites"),
     "pl_ya_new": ("Создать плейлист", "Create new playlist"),
     "pl_sc_new": ("Создать плейлист", "Create playlist"),
-    "pl_ml_sub": ("Music Library · %d треков", "Music Library · %d songs"),
-    "pl_ml_channel_only": ("В Music Library можно добавить только трек из канала", "Only tracks from channels can go to Music Library"),
     "wave_needed": ("Нужен плагин «Моя волна»", "The My Wave plugin is needed"),
     "wave_needed_text": ("«Моя волна по треку» работает вместе с плагином «Моя волна». Установите его из поста автора, "
                          "и кнопка откроется.",

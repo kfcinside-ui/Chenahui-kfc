@@ -42,7 +42,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.18"
+VERSION = "2.3.19"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -729,21 +729,7 @@ def classify_outcome(reason, progress, listened, threshold):
     return "none"
 
 
-EN.update({"Из Music Library": "From Music Library",
-           "Нужен плагин Music Library": "The Music Library plugin is needed",
-           "подключено %d": "%d connected",
-           "Плейлисты и каналы вашей библиотеки": "Playlists and channels of your library",
-           "Установите и включите Music Library, чтобы подключать её плейлисты": "Install and enable Music Library to connect its playlists",
-           "Каналы библиотеки": "Library channels",
-           "источник": "source",
-           "Мои плейлисты": "My playlists",
-           "в волне": "in the wave",
-           "нажмите, чтобы подключить": "tap to connect",
-           "Канал из библиотеки становится обычным источником. Плейлист добавляет в волну только свои треки и сам обновляется вместе с библиотекой.": "A library channel becomes a regular source. A playlist adds only its own tracks to the wave and follows the library.",
-           "Уже источник волны": "Already a wave source",
-           "Плейлист «%s» отключён от волны": "Playlist «%s» is disconnected from the wave",
-           "Плейлист «%s» подключён к волне": "Playlist «%s» is connected to the wave",
-           "Фан-факты у звёздочки": "Fun facts by the spark",
+EN.update({"Фан-факты у звёздочки": "Fun facts by the spark",
            "Мужик с кассетой": "The cassette guy",
            "Иногда при запуске волны (примерно в 1 из 10 раз) показывается короткий мем, музыка начинается, когда кассета падает": "Now and then (about 1 in 10 starts) a short meme plays when the wave starts; the music begins when the cassette drops",
            "Короткий факт об исполнителе на экране волны, по нажатию — полный текст": "A short fact about the artist on the wave screen, tap for the full text",
