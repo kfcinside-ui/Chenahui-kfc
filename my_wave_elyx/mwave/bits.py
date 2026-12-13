@@ -145,9 +145,7 @@ class WaveButtons:
         return int(colors.text), int(colors.accent)
     def _liked(self):
         try:
-            _, meta = self.plugin._current_keys()
-            if meta:
-                return self.plugin.profile.is_liked(track_key(meta["a"], meta["t"]))
+            return bool(self.plugin.heart_on())
         except Exception:
             pass
         return False

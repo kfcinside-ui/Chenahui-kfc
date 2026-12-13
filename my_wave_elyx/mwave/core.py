@@ -42,7 +42,7 @@ from org.telegram.messenger import (
 )
 
 
-VERSION = "2.3.19"
+VERSION = "2.3.20"
 DAY = 86400.0
 HALF_LIFE = 45 * DAY
 MEMORY_MSGS = 1500
@@ -63,6 +63,7 @@ CHARACTER_HINTS = [
     "то, что слушают многие",
 ]
 COLD_CHARACTER = 4
+LIKE_PLAIN, LIKE_PROFILE, LIKE_ASK = 0, 1, 2
 WARM_PLAYS = 30
 WEIGHTS = {
     0: {"T": 1.0, "S": 1.0, "G": 1.0, "Q": 0.7, "Qf": 1.6, "P": 0.4, "F": 0.1, "N": 0.2, "R": 0.15, "eps": 0.15},
@@ -317,6 +318,16 @@ EN = {
     "Нажмите сердечко в плеере, чтобы добавить трек": "Tap the heart in the player to add a track",
     "Сохранённые понравившиеся треки": "Saved liked tracks",
     "Нравится: %s": "Liked: %s",
+    "Кнопка лайка": "Like button",
+    "В профиль": "To profile",
+    "Спрашивать": "Ask",
+    "Убрать из профиля": "Remove from profile",
+    "Добавлено в профиль: %s": "Added to profile: %s",
+    "Убрано из профиля": "Removed from profile",
+    "Этот трек нельзя добавить в профиль, поставил «Нравится»": "This track can't go to your profile, liked it instead",
+    "Этот трек нельзя добавить в профиль": "This track can't go to your profile",
+    "Профиль ещё загружается": "Profile is still loading",
+    "Не удалось изменить профиль: %s": "Couldn't update profile: %s",
     "Больше не поставлю этот трек": "I won't play this track again",
     "Серия %d: %s": "Streak %d: %s",
     "Не удалось определить исполнителя": "Could not identify the artist",
@@ -1056,6 +1067,9 @@ EN.update({
 
 __all__ = [
     'VERSION',
+    'LIKE_PLAIN',
+    'LIKE_PROFILE',
+    'LIKE_ASK',
     'breathe',
     'dp_density',
     'dp_px',

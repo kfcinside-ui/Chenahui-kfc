@@ -1687,26 +1687,110 @@ class MyWavePlugin(BasePlugin):
         if not meta:
             return mo, None
         return mo, meta
-    def action_like(self):
+    def like_mode(self):
+        try:
+            mode = int(self.get_setting("like_mode", LIKE_PLAIN))
+        except Exception:
+            mode = LIKE_PLAIN
+        return mode if mode in (LIKE_PLAIN, LIKE_PROFILE, LIKE_ASK) else LIKE_PLAIN
+    def heart_on(self):
+        mo, meta = self._current_keys()
+        if not meta:
+            return False
+        mode = self.like_mode()
+        if mode == LIKE_PROFILE:
+            return in_profile(mo)
+        liked = bool(self.profile.is_liked(track_key(meta["a"], meta["t"])))
+        if mode == LIKE_ASK:
+            return liked or in_profile(mo)
+        return liked
+    def like_label(self, lit, long=False):
+        mode = self.like_mode()
+        if lit:
+            if not long:
+                return tl("Убрать")
+            return tl("Убрать из профиля") if mode == LIKE_PROFILE else tl("Убрать из «Нравится»")
+        return tl("В профиль") if mode == LIKE_PROFILE else tl("Нравится")
+    def action_like(self, mode=None):
         mo, meta = self._current_keys()
         if not meta:
             toast_err(tl("Сейчас не играет музыка"))
             return
-        self._toggle_like(meta["a"], meta["t"], mo)
+        mode = self.like_mode() if mode is None else mode
+        if mode == LIKE_PROFILE:
+            self._profile_like(mo, meta)
+        elif mode == LIKE_ASK:
+            self._like_menu(mo, meta)
+        else:
+            self._toggle_like(meta["a"], meta["t"], mo)
+    def _profile_like(self, mo, meta):
+        if profile_doc(mo) is None:
+            on = not self.profile.is_liked(track_key(meta["a"], meta["t"]))
+            self._set_like(meta["a"], meta["t"], mo, on, True)
+            toast_info(tl("Этот трек нельзя добавить в профиль, поставил «Нравится»") if on else tl("Убрано из «Нравится»"))
+            return
+        save = not in_profile(mo)
+        if self._profile_set(mo, meta, save):
+            self._set_like(meta["a"], meta["t"], mo, save, True)
+    def _profile_set(self, mo, meta, save):
+        doc = profile_doc(mo)
+        if doc is None:
+            toast_info(tl("Этот трек нельзя добавить в профиль"))
+            return False
+        acc = _mo_acc(mo)
+        if profile_loading(acc):
+            toast_info(tl("Профиль ещё загружается"))
+            return False
+        name = "profile_%d" % int(doc.id)
+        if self.wave_q.busy(name):
+            return False
+        title = meta.get("t") or ""
+        def work():
+            try:
+                done = self.tg.save_music(acc, mo, save)
+            except TgError as e:
+                toast_err(tl("Не удалось изменить профиль: %s") % e.text)
+                return
+            except Exception as e:
+                wlog_exc("profile music save")
+                toast_err(tl("Не удалось изменить профиль: %s") % type(e).__name__)
+                return
+            def apply():
+                mark_in_profile(acc, done, save)
+                self._panel_refresh()
+            ui(apply)
+            toast_ok(tl("Добавлено в профиль: %s") % title if save else tl("Убрано из профиля"))
+        return bool(self.wave_q.submit(name, work))
+    def _like_menu(self, mo, meta):
+        liked = self.profile.is_liked(track_key(meta["a"], meta["t"]))
+        mark = lambda text, on: text + "  ✓" if on else text
+        items = [mark(tl("Нравится"), liked), mark(tl("В профиль"), in_profile(mo))]
+        def like():
+            self._toggle_like(meta["a"], meta["t"], mo)
+            self._panel_refresh()
+        def to_profile():
+            self._profile_set(mo, meta, not in_profile(mo))
+        self._items_dialog(meta.get("t") or tl("Моя волна"), items, [like, to_profile])
     def api_toggle_like(self, artist, title):
         if not title:
             return False
         return self._toggle_like(str(artist or ""), str(title), None)
     def _toggle_like(self, artist, title, mo):
+        return self._set_like(artist, title, mo, not self.profile.is_liked(track_key(artist, title)))
+    def _set_like(self, artist, title, mo, on, quiet=False):
         tk, ak = track_key(artist, title), artist_key(artist)
-        if self.profile.is_liked(tk):
+        if bool(self.profile.is_liked(tk)) == bool(on):
+            return bool(on)
+        if not on:
             self.profile.record(tk, ak, artist, title, "unlike")
             self.engine.on_feedback(tk, ak, "unlike", False)
-            toast_info(tl("Убрано из «Нравится»"))
+            if not quiet:
+                toast_info(tl("Убрано из «Нравится»"))
             return False
         self.profile.record(tk, ak, artist, title, "like")
         self.engine.on_feedback(tk, ak, "like", self.active and mo is not None and self._is_wave_key(mo_key(mo)))
-        toast_ok(tl("Нравится: %s") % title)
+        if not quiet:
+            toast_ok(tl("Нравится: %s") % title)
         if ak and not self.sim.has_similar(ak):
             self.net_q.submit("sim_" + ak, lambda: self._safe_net(lambda: self.sim.fetch_similar(artist)))
         if self.active:
@@ -1869,8 +1953,8 @@ class MyWavePlugin(BasePlugin):
         _, meta = self._current_keys()
         items = [("msg_filled_data_music", tl("Моя волна"), self.ui_wave_panel)]
         if meta:
-            liked = self.profile.is_liked(track_key(meta["a"], meta["t"]))
-            items.append(("msg_unfave" if liked else "msg_fave", tl("Убрать из «Нравится»") if liked else tl("Нравится"), self.action_like))
+            lit = self.heart_on()
+            items.append(("msg_unfave" if lit else "msg_fave", self.like_label(lit, True), self.action_like))
         if self.active and meta:
             items.append(("msg_block", tl("Не нравится"), self.action_dislike))
             items.append(("msg_cancel", tl("Не предлагать исполнителя"), self.action_ban))
@@ -2563,6 +2647,8 @@ class MyWavePlugin(BasePlugin):
                  create_sub_fragment=self._liked_page),
             Selector(key="mood", text=tl("Настроение"), default=0, items=mood_names(), icon="msg_media",
                      on_change=self._on_mood_setting),
+            Selector(key="like_mode", text=tl("Кнопка лайка"), default=0, items=[tl("Нравится"), tl("В профиль"), tl("Спрашивать")],
+                     icon="msg_openprofile", on_change=lambda *_: ui(self._panel_refresh)),
         ]
         engine = getattr(self, "engine", None)
         if engine is not None and engine.warm():

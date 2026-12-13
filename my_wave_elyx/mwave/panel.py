@@ -155,11 +155,11 @@ class WavePanel:
         liked = False
         if meta:
             try:
-                liked = bool(p.profile.is_liked(track_key(meta.get("a"), meta.get("t"))))
+                liked = bool(p.heart_on())
             except Exception:
                 pass
         streak = tuple(p.profile.streak()) if p.get_setting("show_streak", True) else None
-        return (p.panel_status(), bool(p.active), len(p.catalog.channels), meta.get("a"), meta.get("t"), liked,
+        return (p.panel_status(), bool(p.active), len(p.catalog.channels), meta.get("a"), meta.get("t"), liked, p.like_mode(),
                 eng.mood(), eng.character(), bool(eng.warm()), p.profile.listened(),
                 bool(p.get_setting("duration_filter", True)), bool(p.get_setting("learn_all", True)),
                 bool(p.get_setting("track_bulletin", p._bulletin_default())), streak)
@@ -258,8 +258,8 @@ class WavePanel:
         _, meta = p._current_keys()
         if not meta:
             return
-        liked = p.profile.is_liked(track_key(meta["a"], meta["t"]))
-        buttons = [(tl("Убрать") if liked else tl("Нравится"), p.action_like)]
+        lit = p.heart_on()
+        buttons = [(p.like_label(lit), p.action_like)]
         if p.active:
             buttons += [(tl("Не то"), p.action_dislike), (tl("Скрыть"), p.action_ban)]
         else:

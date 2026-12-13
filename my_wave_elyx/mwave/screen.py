@@ -668,7 +668,7 @@ class WaveScreen:
         liked = False
         if meta:
             try:
-                liked = bool(p.profile.is_liked(track_key(meta["a"], meta["t"])))
+                liked = bool(p.heart_on())
             except Exception:
                 pass
         n = p.profile.streak()[0] if p.get_setting("show_streak", True) else -1
