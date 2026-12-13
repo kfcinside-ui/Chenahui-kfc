@@ -279,6 +279,42 @@ class TgApi:
             if not got or not fresh or len(docs) >= total:
                 break
         return docs
+    def refetch_message(self, account, mo):
+        did = int(mo.getDialogId())
+        if did >= 0:
+            req = TLRPC.TL_messages_getMessages()
+        else:
+            req = TLRPC.TL_channels_getMessages()
+            req.channel = MessagesController.getInstance(account).getInputChannel(-did)
+        req.id.add(Integer(int(mo.getId())))
+        res = self.call(req, account, timeout=10.0)
+        self.put_entities(account, res)
+        msgs = to_list(getattr(res, "messages", None))
+        return msgs[0] if msgs else None
+    def save_music(self, account, mo, save):
+        doc = mo.getDocument()
+        refetched = False
+        while True:
+            req = TLRPC.TL_account_saveMusic()
+            req.unsave = not save
+            req.id = TLRPC.TL_inputDocument()
+            req.id.id = doc.id
+            req.id.access_hash = doc.access_hash
+            ref = doc.file_reference
+            req.id.file_reference = ref if ref is not None else b""
+            try:
+                self.call(req, account)
+                return doc
+            except TgError as e:
+                if refetched or not e.text.startswith("FILE_REFERENCE_") or int(mo.getId()) <= 0:
+                    raise
+                refetched = True
+                msg = self.refetch_message(account, mo)
+                media = getattr(msg, "media", None) if msg is not None else None
+                fresh = getattr(media, "document", None) if media is not None else None
+                if fresh is None:
+                    raise
+                doc = fresh
     def get_messages(self, account, chat, mids):
         req = TLRPC.TL_channels_getMessages()
         req.channel = self.input_channel(chat)
@@ -377,6 +413,65 @@ def icon_id(name):
         return ctx.getResources().getIdentifier(name, "drawable", ctx.getPackageName())
     except Exception:
         return 0
+def _player_actions():
+    try:
+        from com.exteragram.messenger.player import PlayerActions
+        return PlayerActions
+    except Exception:
+        return None
+def _mo_acc(mo):
+    try:
+        return int(mo.currentAccount)
+    except Exception:
+        return UserConfig.selectedAccount
+def _saved_ids(acc):
+    return MessagesController.getInstance(acc).getSavedMusicIds()
+def profile_doc(mo):
+    try:
+        doc = mo.getDocument() if mo is not None else None
+        if doc is None or int(mo.eventId) != 0 or int(mo.getId()) <= -2000000000:
+            return None
+        acc = _mo_acc(mo)
+        pa = _player_actions()
+        if pa is not None:
+            if pa.isNoForwards(acc, mo):
+                return None
+        else:
+            own = mo.messageOwner
+            if MessagesController.getInstance(acc).isPeerNoForwards(mo.getDialogId()) or (own is not None and own.noforwards):
+                return None
+        return doc
+    except Exception:
+        return None
+def in_profile(mo):
+    try:
+        doc = mo.getDocument() if mo is not None else None
+        return doc is not None and bool(_saved_ids(_mo_acc(mo)).ids.contains(Long(int(doc.id))))
+    except Exception:
+        return False
+def profile_loading(acc):
+    try:
+        return bool(_saved_ids(acc).loading)
+    except Exception:
+        return False
+def mark_in_profile(acc, doc, save):
+    did = int(doc.id)
+    _saved_ids(acc).update(did, bool(save))
+    try:
+        uid = UserConfig.getInstance(acc).getClientUserId()
+        info = MessagesController.getInstance(acc).getUserFull(uid)
+        if info is None:
+            return
+        if save:
+            info.flags2 |= 1 << 21
+            info.saved_music = doc
+        elif info.saved_music is not None and int(info.saved_music.id) == did:
+            info.flags2 &= ~(1 << 21)
+            info.saved_music = None
+        MessagesStorage.getInstance(acc).updateUserInfo(info, True)
+        NotificationCenter.getInstance(acc).postNotificationName(NotificationCenter.profileMusicUpdated, Long(int(uid)))
+    except Exception:
+        wlog_exc("profile music mark")
 
 
 __all__ = [
@@ -404,4 +499,8 @@ __all__ = [
     'mc_set_int',
     'mc_set_bool',
     'icon_id',
+    'profile_doc',
+    'in_profile',
+    'profile_loading',
+    'mark_in_profile',
 ]
