@@ -1069,8 +1069,10 @@ class WaveScreen:
         row.addView(pb, self._llp(self.dp(48), self.dp(48)))
         row.addView(self._capsule(meta.get("t") or "", glass), self._llp(0, self.dp(48), 1.0, margins=(self.dp(8), 0, self.dp(8), 0)))
         liked = self.sig[4]
+        hold = []
         lb, _ = self._circle_button("heart" if liked else "heart_line", 48, glass,
-                                    _sgn(0xFFFF4D6A) if liked else white, p.action_like)
+                                    _sgn(0xFFFF4D6A) if liked else white, lambda: p.action_like(anchor=hold[0] if hold else None))
+        hold.append(lb)
         row.addView(lb, self._llp(self.dp(48), self.dp(48)))
         self._add(row, h=self.dp(48), top=18)
         self._sw_page.append(row)

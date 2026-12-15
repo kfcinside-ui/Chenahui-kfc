@@ -259,12 +259,13 @@ class WavePanel:
         if not meta:
             return
         lit = p.heart_on()
-        buttons = [(p.like_label(lit), p.action_like)]
+        hold = []
+        buttons = [(p.like_label(lit), lambda: p.action_like(anchor=hold[0] if hold else None))]
         if p.active:
             buttons += [(tl("Не то"), p.action_dislike), (tl("Скрыть"), p.action_ban)]
         else:
             buttons.append((tl("По этому треку"), p.action_track_wave))
-        self._button_row(buttons)
+        hold.extend(self._button_row(buttons)[:1])
     def _toggle(self):
         if self.p.active:
             self.p.stop_wave()
@@ -332,8 +333,12 @@ class WavePanel:
         return row
     def _button_row(self, buttons):
         row = self._strip(len(buttons))
+        pills = []
         for text, fn in buttons:
-            row.addView(self._pill(text, fn, False), self._params(0, weight=1.0, side=4))
+            pill = self._pill(text, fn, False)
+            pills.append(pill)
+            row.addView(pill, self._params(0, weight=1.0, side=4))
+        return pills
     def _chips(self, names, selected, pick, per_row):
         row = None
         for i, name in enumerate(names):

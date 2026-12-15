@@ -112,7 +112,7 @@ class WaveButtons:
         self.root.addView(v, FrameLayout.LayoutParams(self.dp(48), self.dp(48)))
         return v
     def _toggle_like(self):
-        self.plugin.action_like()
+        self.plugin.action_like(anchor=self.like)
     def _icon(self, cmds, color, fill):
         from android.graphics import Paint, Path
         from android.graphics.drawable import ShapeDrawable

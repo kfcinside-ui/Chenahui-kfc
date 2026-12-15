@@ -1711,7 +1711,7 @@ class MyWavePlugin(BasePlugin):
                 return tl("Убрать")
             return tl("Убрать из профиля") if mode == LIKE_PROFILE else tl("Убрать из «Нравится»")
         return tl("В профиль") if mode == LIKE_PROFILE else tl("Нравится")
-    def action_like(self, mode=None):
+    def action_like(self, mode=None, anchor=None):
         mo, meta = self._current_keys()
         if not meta:
             toast_err(tl("Сейчас не играет музыка"))
@@ -1720,7 +1720,7 @@ class MyWavePlugin(BasePlugin):
         if mode == LIKE_PROFILE:
             self._profile_like(mo, meta)
         elif mode == LIKE_ASK:
-            self._like_menu(mo, meta)
+            self._like_menu(mo, meta, anchor)
         else:
             self._toggle_like(meta["a"], meta["t"], mo)
     def _profile_like(self, mo, meta):
@@ -1761,16 +1761,45 @@ class MyWavePlugin(BasePlugin):
             ui(apply)
             toast_ok(tl("Добавлено в профиль: %s") % title if save else tl("Убрано из профиля"))
         return bool(self.wave_q.submit(name, work))
-    def _like_menu(self, mo, meta):
-        liked = self.profile.is_liked(track_key(meta["a"], meta["t"]))
-        mark = lambda text, on: text + "  ✓" if on else text
-        items = [mark(tl("Нравится"), liked), mark(tl("В профиль"), in_profile(mo))]
+    def _like_menu(self, mo, meta, anchor=None):
+        liked = bool(self.profile.is_liked(track_key(meta["a"], meta["t"])))
+        inprof = in_profile(mo)
         def like():
             self._toggle_like(meta["a"], meta["t"], mo)
             self._panel_refresh()
         def to_profile():
             self._profile_set(mo, meta, not in_profile(mo))
+        entries = [
+            ("media_like_active" if liked else "media_like", tl("Убрать из «Нравится»") if liked else tl("Нравится"), like),
+            ("left_status_profile", tl("Убрать из профиля") if inprof else tl("В профиль"), to_profile),
+        ]
+        if anchor is not None and self._popup(anchor, entries):
+            return
+        mark = lambda text, on: text + "  ✓" if on else text
+        items = [mark(tl("Нравится"), liked), mark(tl("В профиль"), inprof)]
         self._items_dialog(meta.get("t") or tl("Моя волна"), items, [like, to_profile])
+    def _popup(self, anchor, entries):
+        try:
+            from java import cast
+            from android.view import ViewGroup
+            from org.telegram.ui.Components import ItemOptions
+            root = cast(ViewGroup, anchor.getRootView())
+            opts = ItemOptions.makeOptions(root, anchor)
+            for icon, text, fn in entries:
+                opts.add(icon_id(icon), text, JRunnable(lambda f=fn: ui(f)))
+            opts.setDimAlpha(0)
+            opts.setDrawScrim(False)
+            opts.show()
+            return True
+        except Exception:
+            wlog_exc("like popup")
+            return False
+    def _m3_more(self):
+        try:
+            sheet = _field(M3_CLASS, "instance").get(None)
+            return _field(M3_CLASS, "moreButton").get(sheet) if sheet is not None else None
+        except Exception:
+            return None
     def api_toggle_like(self, artist, title):
         if not title:
             return False
@@ -1954,7 +1983,7 @@ class MyWavePlugin(BasePlugin):
         items = [("msg_filled_data_music", tl("Моя волна"), self.ui_wave_panel)]
         if meta:
             lit = self.heart_on()
-            items.append(("msg_unfave" if lit else "msg_fave", self.like_label(lit, True), self.action_like))
+            items.append(("msg_unfave" if lit else "msg_fave", self.like_label(lit, True), lambda: self.action_like(anchor=self._m3_more())))
         if self.active and meta:
             items.append(("msg_block", tl("Не нравится"), self.action_dislike))
             items.append(("msg_cancel", tl("Не предлагать исполнителя"), self.action_ban))
